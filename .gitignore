@@ -29,3 +29,8 @@ reports/*.tmp
 *.keystore
 .DS_Store
 Thumbs.db
+
+# --- Финальные бинарники для GitHub Releases --------------------------------
+# Публикуются как assets релиза; в git хранятся исходники, заметки и контрольные
+# суммы в docs/releases.
+/releases/
