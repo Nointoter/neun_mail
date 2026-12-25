@@ -25,7 +25,7 @@
 ```text
 Cargo.toml              корень workspace + пакет neun-mail-ui (WASM-интерфейс)
 src/
-  api.rs                модели данных и вызовы 20 Tauri-команд
+  api.rs                модели данных и вызовы 21 Tauri-команды
   app.rs                Leptos-компоненты и состояние Ui
   lib.rs / main.rs      точка входа WASM
 styles.css              темы и адаптивная вёрстка без внешних шрифтов/ресурсов

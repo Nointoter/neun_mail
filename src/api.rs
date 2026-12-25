@@ -277,6 +277,9 @@ impl SyncOptions {
 pub async fn list_accounts() -> Result<Vec<Account>, String> {
     command!("list_accounts", {}).await
 }
+pub async fn confirm_action(message: &str) -> Result<bool, String> {
+    command!("confirm_action", { "message": message }).await
+}
 pub async fn save_account(input: &AccountInput) -> Result<Account, String> {
     command!("save_account", { "input": input }).await
 }

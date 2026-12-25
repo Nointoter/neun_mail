@@ -30,6 +30,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::confirm_action,
             commands::list_accounts,
             commands::save_account,
             commands::delete_account,

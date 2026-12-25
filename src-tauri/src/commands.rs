@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_dialog::{DialogExt, FilePath};
+use tauri_plugin_dialog::{DialogExt, FilePath, MessageDialogButtons};
 use tauri_plugin_fs::{FsExt, OpenOptions as FsOpenOptions};
 use tauri_plugin_opener::OpenerExt;
 
@@ -52,6 +52,23 @@ type CmdResult<T> = Result<T, String>;
 
 fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+/// Asynchronous native confirmation dialog. `window.confirm` is overridden by
+/// tauri-plugin-dialog with an async function, so it cannot be read as a
+/// synchronous bool from WASM. Keep confirmations going through the same
+/// dialog plugin, but let the backend await the user's choice.
+#[tauri::command]
+pub async fn confirm_action(message: String, app: AppHandle) -> CmdResult<bool> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .message(message)
+        .title("NEUN Mail")
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |accepted| {
+            let _ = tx.send(accepted);
+        });
+    rx.await.map_err(|_| "Диалог подтверждения был закрыт.".to_string())
 }
 
 fn normalize_account_input(mut input: AccountInput) -> AppResult<AccountInput> {

@@ -20,10 +20,8 @@ fn target_value(event: &web_sys::Event) -> String {
         .unwrap_or_default()
 }
 
-fn confirm(message: &str) -> bool {
-    web_sys::window()
-        .and_then(|window| window.confirm_with_message(message).ok())
-        .unwrap_or(false)
+async fn confirm(message: &str) -> bool {
+    api::confirm_action(message).await.unwrap_or(false)
 }
 
 fn load_theme() -> String {
@@ -737,7 +735,7 @@ impl Ui {
                 .any(|item| item.name == folder && item.special_use == "trash")
         });
         if is_trash
-            && !confirm("Это письмо уже в корзине. Удалить его безвозвратно?")
+            && !confirm("Это письмо уже в корзине. Удалить его безвозвратно?").await
         {
             return;
         }
@@ -792,7 +790,7 @@ impl Ui {
         });
     }
 
-    fn close_compose(self) {
+    async fn close_compose(self) {
         if self.compose_sending.get() {
             return;
         }
@@ -800,7 +798,7 @@ impl Ui {
         if !has_draft {
             return;
         }
-        if !confirm("Закрыть редактор письма? Несохранённые изменения будут потеряны.") {
+        if !confirm("Закрыть редактор письма? Несохранённые изменения будут потеряны.").await {
             return;
         }
         self.compose.set(None);
@@ -1030,7 +1028,7 @@ impl Ui {
         };
         if !confirm(&format!(
             "Удалить аккаунт {label}? Локальный кэш писем этого аккаунта и сохранённый пароль будут удалены. Письма на сервере не изменятся."
-        )) {
+        )).await {
             return;
         }
         self.account_saving.set(true);
@@ -1131,7 +1129,7 @@ pub fn App() -> impl IntoView {
         if ui.compose.get().is_some() || ui.account_form.get().is_some() || ui.drafts.get().is_some() {
             if key == "Escape" {
                 if ui.compose.get().is_some() {
-                    ui.close_compose();
+                    spawn_local(async move { ui.close_compose().await });
                 } else if ui.account_form.get().is_some() {
                     ui.close_account_form();
                 } else {
@@ -2171,7 +2169,7 @@ fn ComposeOverlay(ui: Ui) -> impl IntoView {
                             class="icon-btn"
                             title="Закрыть редактор"
                             aria-label="Закрыть редактор"
-                            on:click=move |_| ui.close_compose()
+                            on:click=move |_| spawn_local(async move { ui.close_compose().await })
                         >"×"</button>
                     </div>
                 </header>
@@ -2316,7 +2314,7 @@ fn ComposeOverlay(ui: Ui) -> impl IntoView {
                     <button
                         class="btn ghost"
                         disabled=move || ui.compose_sending.get()
-                        on:click=move |_| ui.close_compose()
+                        on:click=move |_| spawn_local(async move { ui.close_compose().await })
                     >"Отмена"</button>
                     <button
                         class="btn subtle"
