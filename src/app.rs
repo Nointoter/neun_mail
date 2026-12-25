@@ -1434,7 +1434,10 @@ fn FolderPane(ui: Ui) -> impl IntoView {
             <div class="folders">
                 <For
                     each={move || ui.folders.get().into_iter().filter(|folder| folder.selectable).collect::<Vec<_>>()}
-                    key=|folder| folder.name.clone()
+                    // A folder row captures its badge values in `children`. Keying only by
+                    // the stable folder name leaves those values stale after sync/delete;
+                    // include the counts so the row is rebuilt when they change.
+                    key=|folder| (folder.name.clone(), folder.unread_count, folder.total_count)
                     children=move |folder| {
                         let name = folder.name.clone();
                         let name_for_class = name.clone();

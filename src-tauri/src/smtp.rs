@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use lettre::message::header::ContentType;
-use lettre::message::{Attachment, Mailbox, Message, MultiPart, SinglePart};
+use lettre::message::header::{ContentDisposition, ContentTransferEncoding, ContentType};
+use lettre::message::{Mailbox, Message, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::AsyncSmtpTransport;
 use lettre::{Address as LettreAddress, SmtpTransport};
@@ -181,10 +181,16 @@ pub fn build_email(
         for attachment in attachments {
             let content_type = ContentType::parse(&attachment.content_type)
                 .unwrap_or_else(|_| ContentType::parse("application/octet-stream").unwrap());
-            multipart = multipart.singlepart(
-                Attachment::new(attachment.name.clone())
-                    .body(attachment.data.clone(), content_type),
-            );
+            // Force base64 for every attachment. Letting lettre choose
+            // quoted-printable/7bit lets SMTP canonicalize text line endings,
+            // changing the decoded attachment bytes. Base64 is byte-exact for
+            // text and binary files alike.
+            let part = SinglePart::builder()
+                .header(ContentDisposition::attachment(&attachment.name))
+                .header(content_type)
+                .header(ContentTransferEncoding::Base64)
+                .body(attachment.data.clone());
+            multipart = multipart.singlepart(part);
         }
         builder
             .multipart(multipart)
@@ -316,6 +322,31 @@ mod tests {
         assert!(lower.contains("multipart/mixed"));
         assert!(lower.contains("content-disposition: attachment"));
         assert!(lower.contains("text/plain"));
+    }
+
+    #[test]
+    fn text_attachment_uses_base64_to_preserve_exact_bytes() {
+        let original = b"line one\nline two\n".to_vec();
+        let attachments = vec![PreparedAttachment {
+            name: "note.txt".into(),
+            content_type: "text/plain; charset=utf-8".into(),
+            data: original.clone(),
+        }];
+        let (message, _) = build_email(&account(), &request(), &attachments).unwrap();
+        let raw = message.formatted();
+        let parsed = mailparse::parse_mail(&raw).unwrap();
+        let part = parsed
+            .subparts
+            .iter()
+            .find(|part| part.ctype.mimetype == "text/plain" && part.get_content_disposition().disposition == mailparse::DispositionType::Attachment)
+            .expect("text attachment part");
+        let encoding = part
+            .headers
+            .iter()
+            .find(|header| header.get_key().eq_ignore_ascii_case("content-transfer-encoding"))
+            .map(|header| header.get_value().to_ascii_lowercase());
+        assert_eq!(encoding.as_deref(), Some("base64"));
+        assert_eq!(part.get_body().unwrap().as_bytes(), original.as_slice());
     }
 
     #[test]

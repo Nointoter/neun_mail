@@ -616,11 +616,34 @@ impl Db {
             .ok_or_else(|| AppError::msg("Письмо не найдено."))
     }
 
-    pub fn delete_message_local(&self, id: i64) -> AppResult<Option<MessageSummary>> {
-        let conn = self.lock()?;
+    /// Removes a cached message after the server accepted MOVE/EXPUNGE.
+    /// The UI reloads folder counts immediately, so keep the cached server
+    /// totals in step with the local copy instead of waiting for the next sync.
+    pub fn delete_message_local(
+        &self,
+        id: i64,
+        moved_to: Option<&str>,
+    ) -> AppResult<Option<MessageSummary>> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         let sql = format!("SELECT {MESSAGE_SUMMARY_COLS} FROM messages WHERE id=?1");
-        let found = conn.query_row(&sql, params![id], row_to_summary).optional()?;
-        conn.execute("DELETE FROM messages WHERE id=?1", params![id])?;
+        let found = tx.query_row(&sql, params![id], row_to_summary).optional()?;
+        if let Some(message) = &found {
+            tx.execute(
+                "UPDATE folders SET total_count = CASE WHEN total_count > 0 THEN total_count - 1 ELSE 0 END
+                 WHERE account_id=?1 AND name=?2",
+                params![message.account_id, message.folder],
+            )?;
+            if let Some(target) = moved_to.filter(|target| *target != message.folder) {
+                tx.execute(
+                    "UPDATE folders SET total_count = total_count + 1
+                     WHERE account_id=?1 AND name=?2",
+                    params![message.account_id, target],
+                )?;
+            }
+            tx.execute("DELETE FROM messages WHERE id=?1", params![id])?;
+        }
+        tx.commit()?;
         Ok(found)
     }
 
@@ -872,6 +895,30 @@ mod tests {
         assert_eq!(detail.attachments[0].name, "a.txt");
         let (_, data) = db.attachment_meta_and_data(detail.attachments[0].id).unwrap();
         assert_eq!(data, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn local_delete_after_remote_move_updates_folder_totals() {
+        let db = Db::open_in_memory().unwrap();
+        let id = insert_account(&db);
+        db.replace_folders(id, &[folder("INBOX", "inbox"), folder("Trash", "trash")]).unwrap();
+        db.mark_folder_synced(id, "INBOX", 77, 2, 300).unwrap();
+        db.mark_folder_synced(id, "Trash", 77, 1, 300).unwrap();
+        let first = db.store_parsed_message(id, "INBOX", 10, 77, &[], &parsed("Письмо 1", "тело"), 300).unwrap();
+        db.store_parsed_message(id, "INBOX", 11, 77, &[], &parsed("Письмо 2", "тело"), 300).unwrap();
+        let old_trash = db.store_parsed_message(id, "Trash", 5, 77, &[], &parsed("Старое", "тело"), 300).unwrap();
+
+        db.delete_message_local(first, Some("Trash")).unwrap();
+        let folders = db.list_folders(id).unwrap();
+        let inbox = folders.iter().find(|f| f.name == "INBOX").unwrap();
+        let trash = folders.iter().find(|f| f.name == "Trash").unwrap();
+        assert_eq!((inbox.total_count, inbox.unread_count), (1, 1));
+        assert_eq!(trash.total_count, 2);
+
+        db.delete_message_local(old_trash, None).unwrap();
+        let trash = db.list_folders(id).unwrap().into_iter().find(|f| f.name == "Trash").unwrap();
+        assert_eq!(trash.total_count, 1);
+        assert_eq!(db.list_messages(id, "Trash", 0, 20, None).unwrap().1, 0);
     }
 
     #[test]

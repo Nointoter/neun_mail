@@ -348,9 +348,8 @@ pub async fn set_flags(
     })
 }
 
-async fn delete_local_after_remote(state: &AppState, id: i64, before: &MessageDetail) -> AppResult<()> {
-    state.db.delete_message_local(id)?;
-    let _ = before;
+async fn delete_local_after_remote(state: &AppState, id: i64, moved_to: Option<&str>) -> AppResult<()> {
+    state.db.delete_message_local(id, moved_to)?;
     Ok(())
 }
 
@@ -373,7 +372,7 @@ pub async fn move_message(
     let result = client.move_message(before.message.uid, &target_folder).await;
     client.logout().await;
     result.map_err(err)?;
-    delete_local_after_remote(&state, id, &before).await.map_err(err)?;
+    delete_local_after_remote(&state, id, Some(&target_folder)).await.map_err(err)?;
     Ok(ActionOutcome { ok: true, pending: false, message: "Письмо перемещено.".into() })
 }
 
@@ -401,7 +400,7 @@ pub async fn delete_message(id: i64, state: State<'_, AppState>) -> CmdResult<Ac
     };
     client.logout().await;
     result.map_err(err)?;
-    delete_local_after_remote(&state, id, &before).await.map_err(err)?;
+    delete_local_after_remote(&state, id, target.as_deref()).await.map_err(err)?;
     Ok(ActionOutcome {
         ok: true,
         pending: false,
