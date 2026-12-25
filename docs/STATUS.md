@@ -1,6 +1,33 @@
 # NEUN Mail — статус
 
-Обновлено: 25.12.2026 около 23:25 +05:00 (Asia/Yekaterinburg).
+Обновлено: 26.12.2026 около 01:05 +05:00 (Asia/Yekaterinburg).
+
+## Публичный релиз v0.1.0 — 26.12.2026
+
+Опубликован первый публичный релиз для Windows x64:
+<https://github.com/Nointoter/neun_mail/releases/tag/v0.1.0>
+(GitHub Release id `497678606`, `published_at` 2026-12-25T20:04:20Z).
+Аннотированный тег `v0.1.0` указывает на `eafcb91` («Prepare 0.1.0 release»);
+код релиза — `cc45e06`, заметки — `docs/releases/v0.1.0.md`.
+
+В релиз входят только Windows-сборки; проверенный Android APK — debug без
+release-подписи, поэтому он не опубликован как стабильный релиз.
+
+| Asset | Размер, Б | SHA-256 |
+| --- | ---: | --- |
+| `NEUN-Mail_0.1.0_x64-setup.exe` | 4 186 772 | `9f65a9072a2d5af5ce0f8538b215e18cf6fe4f92f11887dffcf4f3872ee3e049` |
+| `NEUN-Mail_0.1.0_x64_en-US.msi` | 5 730 304 | `83bfb4e517f984e698a544906d6e9eb3c419f918e673bf157105775d60f9b5ac` |
+| `NEUN-Mail_0.1.0_windows-x64-portable.zip` | 5 453 444 | `d59603cdb440c465da65fbc80d957d3bd7ad64d2571e685f58099c7e9b257b21` |
+| `SHA256SUMS.txt` | 302 | `bc77a8f98670cd4db1c7ebbebdcbf83f75dcf951bc0de06cc94a2bb7b087c2e6` |
+
+Перед публикацией release был черновиком; после загрузки все четыре asset
+скачаны обратно через GitHub API, размеры и SHA-256 совпали с локальными.
+После снятия `draft` API подтвердил `draft=false`, `prerelease=false`,
+`latest` указывает на этот релиз. Portable-архив содержит `neun-mail.exe`,
+README, `docs/ARCHITECTURE.md`, `docs/STATUS.md` и заметки релиза. Исходные
+бинарники установщиков — из финальной сборки 25.12.2026 23:15; они не
+пересобирались и не подписывались сертификатом кода. Windows-приложение и
+Android-приложение после публикации не изменялись.
 
 ## Кратко: трей, фон, уведомления и настройки
 
