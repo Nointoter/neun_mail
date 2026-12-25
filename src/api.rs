@@ -2,6 +2,7 @@
 //! happens in the backend; the webview only exchanges JSON-serializable models.
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -12,12 +13,19 @@ export function neun_mail_tauri_available() {
 export function neun_mail_invoke(cmd, args) {
   return window.__TAURI__.core.invoke(cmd, args);
 }
+export function neun_mail_listen_background(handler) {
+  return window.__TAURI__.event.listen("mail-background-sync", (event) => handler(event.payload));
+}
 "#)]
 extern "C" {
     #[wasm_bindgen(js_name = neun_mail_tauri_available)]
     fn tauri_available() -> bool;
     #[wasm_bindgen(js_name = neun_mail_invoke, catch)]
     fn invoke_command(command: &str, args: JsValue) -> Result<js_sys::Promise, JsValue>;
+    #[wasm_bindgen(js_name = neun_mail_listen_background, catch)]
+    fn listen_background_command(
+        handler: &Closure<dyn FnMut(JsValue)>,
+    ) -> Result<js_sys::Promise, JsValue>;
 }
 
 fn js_error(value: JsValue) -> String {
@@ -246,6 +254,35 @@ pub struct SyncOutcome {
     pub message: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GeneralSettings {
+    pub notifications: bool,
+    pub background_sync: bool,
+    pub poll_interval_minutes: u32,
+    pub tray_enabled: bool,
+    pub close_to_tray: bool,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self {
+            notifications: true,
+            background_sync: true,
+            poll_interval_minutes: 1,
+            tray_enabled: true,
+            close_to_tray: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSnapshot {
+    pub settings: GeneralSettings,
+    pub supports_tray: bool,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionOutcome {
@@ -276,6 +313,29 @@ impl SyncOptions {
 
 pub async fn list_accounts() -> Result<Vec<Account>, String> {
     command!("list_accounts", {}).await
+}
+pub async fn request_notification_permission() -> Result<bool, String> {
+    command!("request_notification_permission", {}).await
+}
+pub async fn get_general_settings() -> Result<SettingsSnapshot, String> {
+    command!("get_general_settings", {}).await
+}
+pub async fn save_general_settings(settings: &GeneralSettings) -> Result<SettingsSnapshot, String> {
+    command!("save_general_settings", { "settings": settings }).await
+}
+pub async fn listen_background_sync(handler: impl Fn(SyncOutcome) + 'static) -> Result<(), String> {
+    if !tauri_available() {
+        return Ok(());
+    }
+    let callback = Closure::<dyn FnMut(JsValue)>::new(move |value: JsValue| {
+        if let Ok(outcome) = serde_wasm_bindgen::from_value::<SyncOutcome>(value) {
+            handler(outcome);
+        }
+    });
+    let promise = listen_background_command(&callback).map_err(js_error)?;
+    callback.forget();
+    JsFuture::from(promise).await.map_err(js_error)?;
+    Ok(())
 }
 pub async fn confirm_action(message: &str) -> Result<bool, String> {
     command!("confirm_action", { "message": message }).await

@@ -376,6 +376,47 @@ pub fn friendly_folder_name(name: &str, special_use: &str) -> String {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GeneralSettings {
+    pub notifications: bool,
+    pub background_sync: bool,
+    pub poll_interval_minutes: u32,
+    pub tray_enabled: bool,
+    pub close_to_tray: bool,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self {
+            notifications: true,
+            background_sync: true,
+            poll_interval_minutes: 1,
+            tray_enabled: true,
+            close_to_tray: true,
+        }
+    }
+}
+
+impl GeneralSettings {
+    pub fn sanitized(mut self) -> Self {
+        if !matches!(self.poll_interval_minutes, 1 | 5 | 15 | 30) {
+            self.poll_interval_minutes = 1;
+        }
+        if !self.tray_enabled {
+            self.close_to_tray = false;
+        }
+        self
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSnapshot {
+    pub settings: GeneralSettings,
+    pub supports_tray: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,5 +441,30 @@ mod tests {
     fn page_size_is_bounded() {
         assert_eq!(SyncOptions { page_size: 0, ..Default::default() }.clamped_page_size(), 1);
         assert_eq!(SyncOptions { page_size: 5000, ..Default::default() }.clamped_page_size(), MAX_FETCH_PAGE);
+    }
+
+    #[test]
+    fn general_settings_defaults_enable_background_features() {
+        let settings = GeneralSettings::default();
+        assert!(settings.notifications && settings.background_sync);
+        assert!(settings.tray_enabled && settings.close_to_tray);
+        assert_eq!(settings.poll_interval_minutes, 1);
+    }
+
+    #[test]
+    fn general_settings_roundtrip_and_normalize_invalid_values() {
+        let old = serde_json::from_str::<GeneralSettings>(r#"{"notifications":false}"#).unwrap();
+        assert!(!old.notifications && old.background_sync && old.tray_enabled);
+        let unsafe_tray = GeneralSettings {
+            tray_enabled: false,
+            close_to_tray: true,
+            poll_interval_minutes: 17,
+            ..Default::default()
+        }
+        .sanitized();
+        assert!(!unsafe_tray.close_to_tray);
+        assert_eq!(unsafe_tray.poll_interval_minutes, 1);
+        let json = serde_json::to_string(&unsafe_tray).unwrap();
+        assert_eq!(serde_json::from_str::<GeneralSettings>(&json).unwrap(), unsafe_tray);
     }
 }

@@ -1,3 +1,4 @@
+mod background;
 mod commands;
 mod db;
 mod error;
@@ -7,6 +8,8 @@ mod models;
 mod secrets;
 mod smtp;
 mod sync;
+
+use std::sync::atomic::Ordering;
 
 use tauri::Manager;
 
@@ -18,6 +21,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Must run after Tauri has initialized the Android NDK context.
@@ -27,9 +31,36 @@ pub fn run() {
             let db = Db::open(&data_dir.join("neun_mail.db"))
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
             app.manage(AppState::new(db));
+            #[cfg(target_os = "windows")]
+            {
+                tray::create(app)?;
+                let settings = commands::load_general_settings(&app.state::<AppState>());
+                tray::apply_settings(app.handle(), &settings);
+            }
+            background::start(app.handle().clone());
             Ok(())
         })
+        .on_window_event(|window, event| {
+            #[cfg(target_os = "windows")]
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let app = window.app_handle();
+                    let state = app.state::<AppState>();
+                    if !state.quitting.load(Ordering::SeqCst)
+                        && commands::load_general_settings(&state).close_to_tray
+                    {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
+            #[cfg(not(desktop))]
+            let _ = (window, event);
+        })
         .invoke_handler(tauri::generate_handler![
+            commands::request_notification_permission,
+            commands::get_general_settings,
+            commands::save_general_settings,
             commands::confirm_action,
             commands::list_accounts,
             commands::save_account,
@@ -55,3 +86,6 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("failed to run NEUN Mail");
 }
+
+#[cfg(target_os = "windows")]
+mod tray;

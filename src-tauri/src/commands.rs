@@ -14,9 +14,9 @@ use crate::error::{AppError, AppResult};
 use crate::imap::ImapClient;
 use crate::mime::{format_address, format_addresses, safe_attachment_name};
 use crate::models::{
-    Account, AccountInput, ActionOutcome, ComposeDraft, ConnectionReport,
-    DraftAttachment, Folder, MessageDetail, MessagePage, SendRequest, SendResult, SyncOptions,
-    SyncOutcome,
+    Account, AccountInput, ActionOutcome, ComposeDraft, ConnectionReport, DraftAttachment,
+    Folder, GeneralSettings, MessageDetail, MessagePage, SendRequest, SendResult, SettingsSnapshot,
+    SyncOptions, SyncOutcome,
 };
 use crate::secrets;
 use crate::smtp;
@@ -28,6 +28,8 @@ pub struct AppState {
     pub db: Db,
     account_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     pub background_running: std::sync::atomic::AtomicBool,
+    pub quitting: std::sync::atomic::AtomicBool,
+    pub settings_changed: tokio::sync::Notify,
 }
 
 impl AppState {
@@ -36,6 +38,8 @@ impl AppState {
             db,
             account_locks: Mutex::new(HashMap::new()),
             background_running: std::sync::atomic::AtomicBool::new(false),
+            quitting: std::sync::atomic::AtomicBool::new(false),
+            settings_changed: tokio::sync::Notify::new(),
         }
     }
 
@@ -274,10 +278,22 @@ pub async fn sync_account_inner(
     account_id: i64,
     options: SyncOptions,
 ) -> AppResult<SyncOutcome> {
-    let account = state.db.get_account(account_id)?;
-    let password = secrets::load_password_async(account_id).await?;
     let lock = state.account_lock(account_id);
     let _guard = lock.lock().await;
+    sync_account_locked(state, app, account_id, options).await
+}
+
+/// Performs a sync while the caller already owns `account_lock(account_id)`.
+/// The background poller uses `try_lock` so it skips a mailbox that is already
+/// being synchronized instead of queueing a redundant network pass.
+pub async fn sync_account_locked(
+    state: &AppState,
+    app: &AppHandle,
+    account_id: i64,
+    options: SyncOptions,
+) -> AppResult<SyncOutcome> {
+    let account = state.db.get_account(account_id)?;
+    let password = secrets::load_password_async(account_id).await?;
     let db = state.db.clone();
     let account_clone = account.clone();
     let options_clone = options.clone();
@@ -297,6 +313,65 @@ pub async fn sync_account_inner(
     .map_err(|_| AppError::network("Синхронизация не завершилась за 5 минут. Проверьте соединение и повторите."))??;
     let _ = app.emit("mail-sync", &outcome);
     Ok(outcome)
+}
+
+/// Requests notification permission on Android (a no-op "granted" on desktop).
+/// Called after an account exists, never during the onboarding form.
+#[tauri::command]
+pub async fn request_notification_permission(app: AppHandle) -> CmdResult<bool> {
+    use tauri_plugin_notification::{NotificationExt, PermissionState};
+    let notification = app.notification();
+    let current = notification.permission_state().map_err(err)?;
+    let state = if matches!(current, PermissionState::Granted) {
+        current
+    } else {
+        notification.request_permission().map_err(err)?
+    };
+    Ok(matches!(state, PermissionState::Granted))
+}
+
+const GENERAL_SETTINGS_KEY: &str = "general";
+
+pub fn load_general_settings(state: &AppState) -> GeneralSettings {
+    state
+        .db
+        .setting(GENERAL_SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<GeneralSettings>(&raw).ok())
+        .unwrap_or_default()
+        .sanitized()
+}
+
+#[tauri::command]
+pub fn get_general_settings(state: State<'_, AppState>) -> CmdResult<SettingsSnapshot> {
+    Ok(SettingsSnapshot {
+        settings: load_general_settings(&state),
+        supports_tray: cfg!(target_os = "windows"),
+    })
+}
+
+#[tauri::command]
+pub async fn save_general_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: GeneralSettings,
+) -> CmdResult<SettingsSnapshot> {
+    let settings = settings.sanitized();
+    let raw = serde_json::to_string(&settings).map_err(err)?;
+    state
+        .db
+        .set_setting(GENERAL_SETTINGS_KEY, &raw)
+        .map_err(err)?;
+    #[cfg(target_os = "windows")]
+    crate::tray::apply_settings(&app, &settings);
+    #[cfg(not(target_os = "windows"))]
+    let _ = &app;
+    state.settings_changed.notify_one();
+    Ok(SettingsSnapshot {
+        settings,
+        supports_tray: cfg!(target_os = "windows"),
+    })
 }
 
 #[tauri::command]

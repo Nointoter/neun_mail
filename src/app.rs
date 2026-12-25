@@ -1,6 +1,6 @@
 use crate::api::{
     self, Account, AccountInput, Address, ComposeDraft, ConnectionReport, Folder, MessageDetail,
-    MessageSummary, SendRequest, SyncOptions,
+    GeneralSettings, MessageSummary, SendRequest, SyncOptions,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -18,6 +18,14 @@ fn target_value(event: &web_sys::Event) -> String {
         .and_then(|target| js_sys::Reflect::get(&target, &JsValue::from_str("value")).ok())
         .and_then(|value| value.as_string())
         .unwrap_or_default()
+}
+
+fn target_checked(event: &web_sys::Event) -> bool {
+    event
+        .target()
+        .and_then(|target| js_sys::Reflect::get(&target, &JsValue::from_str("checked")).ok())
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
 }
 
 async fn confirm(message: &str) -> bool {
@@ -326,6 +334,14 @@ fn update_account_form(ui: Ui, apply: impl FnOnce(&mut AccountForm)) {
     });
 }
 
+fn update_general_settings(ui: Ui, apply: impl FnOnce(&mut GeneralSettings)) {
+    ui.settings_draft.update(|draft| {
+        if let Some(draft) = draft {
+            apply(draft);
+        }
+    });
+}
+
 // ───────────────────────────── application state ─────────────────────────────
 
 #[derive(Clone, Copy)]
@@ -359,6 +375,10 @@ struct Ui {
     account_saving: RwSignal<bool>,
     account_error: RwSignal<Option<String>>,
     drafts: RwSignal<Option<Vec<ComposeDraft>>>,
+    notification_prompted: RwSignal<bool>,
+    settings: RwSignal<Option<api::SettingsSnapshot>>,
+    settings_draft: RwSignal<Option<GeneralSettings>>,
+    settings_saving: RwSignal<bool>,
 }
 
 impl Ui {
@@ -395,15 +415,98 @@ impl Ui {
             account_saving: RwSignal::new(false),
             account_error: RwSignal::new(None),
             drafts: RwSignal::new(None),
+            notification_prompted: RwSignal::new(false),
+            settings: RwSignal::new(None),
+            settings_draft: RwSignal::new(None),
+            settings_saving: RwSignal::new(false),
         }
+    }
+
+    fn request_notifications_once(self) {
+        if self.notification_prompted.get() {
+            return;
+        }
+        self.notification_prompted.set(true);
+        spawn_local(async move {
+            match api::request_notification_permission().await {
+                Ok(true) => {}
+                Ok(false) => self.toast.set(Some(
+                    "Уведомления о новых письмах отключены в настройках системы.".into(),
+                )),
+                Err(error) => self
+                    .toast
+                    .set(Some(format!("Не удалось включить уведомления: {error}"))),
+            }
+        });
+    }
+
+    fn maybe_request_notifications_once(self) {
+        let enabled = self
+            .settings
+            .with(|snapshot| snapshot.as_ref().is_some_and(|snapshot| snapshot.settings.notifications));
+        if enabled && self.accounts.with(|accounts| !accounts.is_empty()) {
+            self.request_notifications_once();
+        }
+    }
+
+    fn open_general_settings(self) {
+        if let Some(snapshot) = self.settings.get() {
+            self.settings_draft.set(Some(snapshot.settings));
+        }
+    }
+
+    async fn save_general_settings(self) {
+        if self.settings_saving.get() {
+            return;
+        }
+        let Some(mut draft) = self.settings_draft.get() else {
+            return;
+        };
+        self.settings_saving.set(true);
+        let mut notice = None;
+        if draft.notifications {
+            match api::request_notification_permission().await {
+                Ok(true) => {}
+                Ok(false) => {
+                    draft.notifications = false;
+                    notice = Some(
+                        "Система не разрешила уведомления — они остались выключены.".to_string(),
+                    );
+                }
+                Err(error) => {
+                    self.settings_saving.set(false);
+                    self.toast
+                        .set(Some(format!("Не удалось запросить разрешение: {error}")));
+                    return;
+                }
+            }
+        }
+        match api::save_general_settings(&draft).await {
+            Ok(snapshot) => {
+                self.settings.set(Some(snapshot));
+                self.settings_draft.set(None);
+                self.toast
+                    .set(Some(notice.unwrap_or_else(|| "Настройки сохранены.".to_string())));
+            }
+            Err(error) => {
+                self.toast
+                    .set(Some(format!("Не удалось сохранить настройки: {error}")));
+            }
+        }
+        self.settings_saving.set(false);
     }
 
     fn bootstrap(self) {
         spawn_local(async move {
+            match api::get_general_settings().await {
+                Ok(snapshot) => self.settings.set(Some(snapshot)),
+                Err(error) => self.error.set(Some(error)),
+            }
             match api::list_accounts().await {
                 Ok(accounts) => {
                     self.accounts.set(accounts.clone());
                     if let Some(first) = accounts.first() {
+                        self.maybe_request_notifications_once();
                         self.select_account(first.id);
                     }
                 }
@@ -416,6 +519,7 @@ impl Ui {
         match api::list_accounts().await {
             Ok(accounts) => {
                 self.accounts.set(accounts.clone());
+                self.maybe_request_notifications_once();
                 let next = preferred
                     .filter(|id| accounts.iter().any(|account| account.id == *id))
                     .or_else(|| {
@@ -723,6 +827,21 @@ impl Ui {
             self.folders.set(folders);
         }
         self.load_messages_n(PAGE).await;
+    }
+
+    async fn apply_background_sync(self, outcome: api::SyncOutcome) {
+        if self.selected_account.get() != Some(outcome.account_id) {
+            return;
+        }
+        if let Ok(folders) = api::list_folders(outcome.account_id).await {
+            self.folders.set(folders);
+        }
+        if self.selected_folder.get().is_some() {
+            let limit = self
+                .messages
+                .with(|messages| messages.len().max(PAGE as usize).min(MAX_VIEW)) as u32;
+            self.load_messages_n(limit).await;
+        }
     }
 
     async fn delete_current(self) {
@@ -1121,17 +1240,29 @@ impl Ui {
 pub fn App() -> impl IntoView {
     let ui = Ui::new();
     ui.bootstrap();
+    spawn_local(async move {
+        let _ = api::listen_background_sync(move |outcome| {
+            spawn_local(async move { ui.apply_background_sync(outcome).await });
+        })
+        .await;
+    });
 
     // Desktop shortcuts. Plain letters are ignored while an input is focused or
     // an overlay is open; Escape only dismisses the top-most layer.
     let hotkeys = window_event_listener(leptos::ev::keydown, move |event| {
         let key = event.key();
-        if ui.compose.get().is_some() || ui.account_form.get().is_some() || ui.drafts.get().is_some() {
+        if ui.compose.get().is_some()
+            || ui.account_form.get().is_some()
+            || ui.settings_draft.get().is_some()
+            || ui.drafts.get().is_some()
+        {
             if key == "Escape" {
                 if ui.compose.get().is_some() {
                     spawn_local(async move { ui.close_compose().await });
                 } else if ui.account_form.get().is_some() {
                     ui.close_account_form();
+                } else if ui.settings_draft.get().is_some() {
+                    ui.settings_draft.set(None);
                 } else {
                     ui.drafts.set(None);
                 }
@@ -1257,6 +1388,9 @@ pub fn App() -> impl IntoView {
             <Show when=move || ui.account_form.get().is_some()>
                 <AccountModal ui />
             </Show>
+            <Show when=move || ui.settings_draft.get().is_some()>
+                <GeneralSettingsModal ui />
+            </Show>
             <Show when=move || ui.compose.get().is_some()>
                 <ComposeOverlay ui />
             </Show>
@@ -1320,6 +1454,12 @@ fn Topbar(ui: Ui) -> impl IntoView {
                     <span>"✎"</span>
                     <span class="hide-mobile">"Написать"</span>
                 </button>
+                <button
+                    class="btn ghost icon-only"
+                    title="Настройки уведомлений и трея"
+                    aria-label="Настройки уведомлений и трея"
+                    on:click=move |_| ui.open_general_settings()
+                >"⚙"</button>
                 <button
                     class="btn ghost icon-only"
                     title="Переключить тему"
@@ -1420,6 +1560,11 @@ fn FolderPane(ui: Ui) -> impl IntoView {
                     title="Локальные, ещё не отправленные черновики"
                     on:click=move |_| spawn_local(async move { ui.load_drafts().await })
                 >"📝 Черновики"</button>
+                <button
+                    class="btn subtle wide"
+                    title="Уведомления, автоопрос и работа в трее"
+                    on:click=move |_| ui.open_general_settings()
+                >"⚙ Настройки уведомлений и трея"</button>
             </div>
             <div class="side-head folders-head">
                 <span class="section-label">"ПАПКИ"</span>
@@ -1901,6 +2046,188 @@ fn ReaderPane(ui: Ui) -> impl IntoView {
 }
 
 // ───────────────────────────── account settings modal ─────────────────────────────
+
+#[component]
+fn GeneralSettingsModal(ui: Ui) -> impl IntoView {
+    view! {
+        <div class="overlay modal-overlay">
+            <div
+                class="modal-card settings-card"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Настройки уведомлений и трея"
+            >
+                <div class="modal-head">
+                    <div>
+                        <h2>"Уведомления и работа в фоне"</h2>
+                        <p class="modal-sub">
+                            "Автопроверка получает только новые письма из «Входящих». Уведомление не раскрывает отправителя, тему или текст письма."
+                        </p>
+                    </div>
+                    <button
+                        class="icon-btn"
+                        title="Закрыть"
+                        aria-label="Закрыть"
+                        disabled=move || ui.settings_saving.get()
+                        on:click=move |_| ui.settings_draft.set(None)
+                    >"×"</button>
+                </div>
+
+                <div class="settings-list">
+                    <label class="settings-row">
+                        <span class="settings-copy">
+                            <strong>"Уведомления о новых письмах"</strong>
+                            <small>"Показывать системное уведомление, когда фоновая проверка загрузила новое письмо."</small>
+                        </span>
+                        <input
+                            type="checkbox"
+                            class="settings-toggle"
+                            aria-label="Уведомления о новых письмах"
+                            prop:checked=move || ui.settings_draft.with(|draft| {
+                                draft.as_ref().is_some_and(|draft| draft.notifications)
+                            })
+                            on:change=move |event| {
+                                let checked = target_checked(&event);
+                                update_general_settings(ui, |draft| draft.notifications = checked);
+                            }
+                        />
+                    </label>
+                    <label class="settings-row">
+                        <span class="settings-copy">
+                            <strong>"Автоматически проверять почту"</strong>
+                            <small>"Опрашивать «Входящие» по таймеру, пока приложение доступно системе."</small>
+                        </span>
+                        <input
+                            type="checkbox"
+                            class="settings-toggle"
+                            aria-label="Автоматически проверять почту"
+                            prop:checked=move || ui.settings_draft.with(|draft| {
+                                draft.as_ref().is_some_and(|draft| draft.background_sync)
+                            })
+                            on:change=move |event| {
+                                let checked = target_checked(&event);
+                                update_general_settings(ui, |draft| draft.background_sync = checked);
+                            }
+                        />
+                    </label>
+                    <label class="settings-row settings-interval">
+                        <span class="settings-copy">
+                            <strong>"Интервал проверки"</strong>
+                            <small>"Ручная кнопка «Обновить» продолжает работать всегда."</small>
+                        </span>
+                        <select
+                            aria-label="Интервал автоматической проверки почты"
+                            disabled=move || {
+                                ui.settings_saving.get()
+                                    || !ui.settings_draft.with(|draft| {
+                                        draft.as_ref().is_some_and(|draft| draft.background_sync)
+                                    })
+                            }
+                            prop:value=move || {
+                                ui.settings_draft
+                                    .get()
+                                    .map(|draft| draft.poll_interval_minutes.to_string())
+                                    .unwrap_or_else(|| "1".to_string())
+                            }
+                            on:change=move |event| {
+                                let minutes = target_value(&event).parse::<u32>().unwrap_or(1);
+                                update_general_settings(ui, |draft| draft.poll_interval_minutes = minutes);
+                            }
+                        >
+                            <option value="1">"Каждую минуту"</option>
+                            <option value="5">"Каждые 5 минут"</option>
+                            <option value="15">"Каждые 15 минут"</option>
+                            <option value="30">"Каждые 30 минут"</option>
+                        </select>
+                    </label>
+                </div>
+
+                <Show when=move || ui.settings.with(|snapshot| {
+                    snapshot.as_ref().is_some_and(|snapshot| !snapshot.supports_tray)
+                })>
+                    <p class="settings-note">
+                        "На Android автопроверка работает, пока система не заморозила приложение. В фоне она может остановиться до возврата в NEUN Mail; это не серверный push. На Windows окно можно свернуть в трей, и проверка продолжится."
+                    </p>
+                </Show>
+
+                <Show when=move || ui.settings.with(|snapshot| {
+                    snapshot.as_ref().is_some_and(|snapshot| snapshot.supports_tray)
+                })>
+                    <div class="form-divider settings-section-title">"Windows · системный трей"</div>
+                    <div class="settings-list">
+                        <label class="settings-row">
+                            <span class="settings-copy">
+                                <strong>"Показывать значок в трее"</strong>
+                                <small>"Значок рядом с часами. Клик открывает NEUN Mail, правая кнопка — меню."</small>
+                            </span>
+                            <input
+                                type="checkbox"
+                                class="settings-toggle"
+                                aria-label="Показывать значок в трее"
+                                prop:checked=move || ui.settings_draft.with(|draft| {
+                                    draft.as_ref().is_some_and(|draft| draft.tray_enabled)
+                                })
+                                on:change=move |event| {
+                                    let checked = target_checked(&event);
+                                    update_general_settings(ui, |draft| {
+                                        draft.tray_enabled = checked;
+                                        if !checked {
+                                            draft.close_to_tray = false;
+                                        }
+                                    });
+                                }
+                            />
+                        </label>
+                        <label class="settings-row">
+                            <span class="settings-copy">
+                                <strong>"Закрывать окно в трей"</strong>
+                                <small>"Крестик скрывает окно, а приложение продолжает проверять почту. Выход — через меню трея."</small>
+                            </span>
+                            <input
+                                type="checkbox"
+                                class="settings-toggle"
+                                aria-label="Закрывать окно в трей"
+                                disabled=move || {
+                                    ui.settings_saving.get()
+                                        || !ui.settings_draft.with(|draft| {
+                                            draft.as_ref().is_some_and(|draft| draft.tray_enabled)
+                                        })
+                                }
+                                prop:checked=move || ui.settings_draft.with(|draft| {
+                                    draft.as_ref().is_some_and(|draft| draft.close_to_tray)
+                                })
+                                on:change=move |event| {
+                                    let checked = target_checked(&event);
+                                    update_general_settings(ui, |draft| draft.close_to_tray = checked);
+                                }
+                            />
+                        </label>
+                    </div>
+                </Show>
+
+                <div class="modal-foot">
+                    <p class="form-hint">"Настройки сохраняются на этом устройстве."</p>
+                    <div class="foot-right">
+                        <button
+                            type="button"
+                            class="btn ghost"
+                            disabled=move || ui.settings_saving.get()
+                            on:click=move |_| ui.settings_draft.set(None)
+                        >"Отмена"</button>
+                        <button
+                            type="button"
+                            class="btn primary"
+                            disabled=move || ui.settings_saving.get()
+                            on:click=move |_| spawn_local(async move { ui.save_general_settings().await })
+                        >
+                            {move || if ui.settings_saving.get() { "Сохраняю…" } else { "Сохранить" }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+}
 
 #[component]
 fn AccountModal(ui: Ui) -> impl IntoView {
