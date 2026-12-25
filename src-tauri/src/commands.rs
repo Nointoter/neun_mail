@@ -234,7 +234,7 @@ pub fn list_messages(
 ) -> CmdResult<MessagePage> {
     let (messages, total) = state
         .db
-        .list_messages(account_id, &folder, offset, limit.clamp(1, 200), search.as_deref())
+        .list_messages(account_id, &folder, offset, limit.clamp(1, 1000), search.as_deref())
         .map_err(err)?;
     Ok(MessagePage { messages, total })
 }

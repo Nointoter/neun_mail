@@ -62,7 +62,7 @@ async fn invoke<T: DeserializeOwned>(command: &str, args: Args) -> Result<T, Str
 macro_rules! command {
     ($name:literal, { $($key:literal : $value:expr),* $(,)? }) => {{
         let args = Args::new()$(.with($key, $value)?)*;
-        invoke($name, args).await
+        invoke($name, args)
     }};
 }
 

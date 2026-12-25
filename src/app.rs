@@ -1,0 +1,2414 @@
+use crate::api::{
+    self, Account, AccountInput, Address, ComposeDraft, ConnectionReport, Folder, MessageDetail,
+    MessageSummary, SendRequest, SyncOptions,
+};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use wasm_bindgen::{JsCast, JsValue};
+
+const PAGE: u32 = 40;
+const MAX_VIEW: usize = 1000;
+const THEME_KEY: &str = "neun-mail-theme";
+
+// ───────────────────────────── small helpers ─────────────────────────────
+
+fn target_value(event: &web_sys::Event) -> String {
+    event
+        .target()
+        .and_then(|target| js_sys::Reflect::get(&target, &JsValue::from_str("value")).ok())
+        .and_then(|value| value.as_string())
+        .unwrap_or_default()
+}
+
+fn confirm(message: &str) -> bool {
+    web_sys::window()
+        .and_then(|window| window.confirm_with_message(message).ok())
+        .unwrap_or(false)
+}
+
+fn load_theme() -> String {
+    if let Some(window) = web_sys::window() {
+        if let Ok(Some(storage)) = window.local_storage() {
+            if let Ok(Some(saved)) = storage.get_item(THEME_KEY) {
+                if saved == "dark" || saved == "light" {
+                    return saved;
+                }
+            }
+        }
+        if let Ok(Some(media)) = window.match_media("(prefers-color-scheme: dark)") {
+            if media.matches() {
+                return "dark".into();
+            }
+        }
+    }
+    "light".into()
+}
+
+fn apply_theme(theme: &str) {
+    if let Some(element) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.document_element())
+    {
+        let _ = element.set_attribute("data-theme", theme);
+    }
+}
+
+fn save_theme(theme: &str) {
+    if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
+        let _ = storage.set_item(THEME_KEY, theme);
+    }
+    apply_theme(theme);
+}
+
+fn date_from_ts(ts: i64) -> js_sys::Date {
+    js_sys::Date::new(&JsValue::from_f64(ts as f64 * 1000.0))
+}
+
+fn format_list_date(ts: i64) -> String {
+    if ts <= 0 {
+        return String::new();
+    }
+    let date = date_from_ts(ts);
+    let now = js_sys::Date::new_0();
+    if date.get_full_year() == now.get_full_year()
+        && date.get_month() == now.get_month()
+        && date.get_date() == now.get_date()
+    {
+        format!("{:02}:{:02}", date.get_hours(), date.get_minutes())
+    } else if date.get_full_year() == now.get_full_year() {
+        format!("{:02}.{:02}", date.get_date(), date.get_month() + 1)
+    } else {
+        format!(
+            "{:02}.{:02}.{:02}",
+            date.get_date(),
+            date.get_month() + 1,
+            date.get_full_year() % 100
+        )
+    }
+}
+
+fn format_full_date(ts: i64) -> String {
+    if ts <= 0 {
+        return String::new();
+    }
+    let date = date_from_ts(ts);
+    format!(
+        "{:02}.{:02}.{:04}, {:02}:{:02}",
+        date.get_date(),
+        date.get_month() + 1,
+        date.get_full_year(),
+        date.get_hours(),
+        date.get_minutes()
+    )
+}
+
+fn format_size(bytes: i64) -> String {
+    let bytes = bytes.max(0) as f64;
+    if bytes < 1024.0 {
+        format!("{:.0} Б", bytes)
+    } else if bytes < 1024.0 * 1024.0 {
+        format!("{:.1} КБ", bytes / 1024.0)
+    } else {
+        format!("{:.1} МБ", bytes / (1024.0 * 1024.0))
+    }
+}
+
+fn sender_label(name: &str, email: &str) -> String {
+    if name.trim().is_empty() {
+        email.to_string()
+    } else {
+        name.trim().to_string()
+    }
+}
+
+fn initials(name: &str, email: &str) -> String {
+    let source = if name.trim().is_empty() { email.trim() } else { name.trim() };
+    source
+        .chars()
+        .find(|character| character.is_alphanumeric())
+        .map(|character| character.to_uppercase().collect::<String>())
+        .unwrap_or_else(|| "?".into())
+}
+
+fn subject_label(subject: &str) -> String {
+    if subject.trim().is_empty() {
+        "(без темы)".into()
+    } else {
+        subject.to_string()
+    }
+}
+
+fn format_addresses(addresses: &[Address]) -> String {
+    addresses
+        .iter()
+        .map(|address| {
+            if address.name.trim().is_empty() {
+                address.email.clone()
+            } else {
+                format!("{} <{}>", address.name.trim(), address.email)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn folder_icon(special_use: &str) -> &'static str {
+    match special_use {
+        "inbox" => "📥",
+        "sent" => "📤",
+        "drafts" => "📝",
+        "trash" => "🗑",
+        "junk" => "⚠",
+        "archive" => "🗄",
+        _ => "📁",
+    }
+}
+
+fn choose_initial_folder(folders: &[Folder]) -> Option<Folder> {
+    folders
+        .iter()
+        .filter(|folder| folder.selectable)
+        .find(|folder| folder.special_use == "inbox")
+        .or_else(|| {
+            folders
+                .iter()
+                .filter(|folder| folder.selectable)
+                .find(|folder| folder.name.eq_ignore_ascii_case("INBOX"))
+        })
+        .or_else(|| folders.iter().find(|folder| folder.selectable))
+        .cloned()
+}
+
+fn shorten(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut short = text.chars().take(limit).collect::<String>();
+    short.push('…');
+    short
+}
+
+fn short_url(url: &str) -> String {
+    let clean = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    shorten(clean, 64)
+}
+
+/// Extract links from the already-sanitized HTML body. They are rendered as
+/// separate buttons that go through the backend's `open_url` allowlist.
+fn extract_links(html: &str) -> Vec<String> {
+    let mut links = Vec::new();
+    let mut rest = html;
+    while let Some(position) = rest.find("href=\"") {
+        let after = &rest[position + 6..];
+        let Some(end) = after.find('"') else { break };
+        let raw = &after[..end];
+        let url = raw
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#x27;", "'");
+        let lower = url.to_ascii_lowercase();
+        if (lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:"))
+            && url.len() <= 2048
+            && !links.contains(&url)
+        {
+            links.push(url);
+        }
+        rest = &after[end + 1..];
+    }
+    links
+}
+
+fn wrap_email_html(body: &str) -> String {
+    let style = concat!(
+        "html,body{margin:0;padding:0;background:transparent;color:#1c2430;",
+        "font:15px/1.62 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;overflow-wrap:anywhere;}",
+        "body{padding:4px 2px 20px;}img{max-width:100%;height:auto;}",
+        "a{color:#1d6fe0;}blockquote{margin:0.6em 0;padding-left:0.9em;border-left:3px solid #d6deea;color:#526075;}",
+        "pre{white-space:pre-wrap;font:inherit;}table{max-width:100%;border-collapse:collapse;}",
+        "td,th{vertical-align:top;}*{max-width:100%;}",
+        "@media(prefers-color-scheme:dark){html,body{color:#e5edf8;}blockquote{color:#a9b8ce;border-color:#34455d;}a{color:#7ec5ff;}}"
+    );
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><base target=\"_blank\"><style>{style}</style></head><body>{body}</body></html>"
+    )
+}
+
+// ───────────────────────────── account form ─────────────────────────────
+
+#[derive(Clone, Debug)]
+struct AccountForm {
+    id: Option<i64>,
+    name: String,
+    email: String,
+    imap_host: String,
+    imap_port: String,
+    imap_security: String,
+    smtp_host: String,
+    smtp_port: String,
+    smtp_security: String,
+    username: String,
+    password: String,
+}
+
+impl AccountForm {
+    fn blank() -> Self {
+        Self {
+            id: None,
+            name: String::new(),
+            email: String::new(),
+            imap_host: String::new(),
+            imap_port: "993".into(),
+            imap_security: "tls".into(),
+            smtp_host: String::new(),
+            smtp_port: "465".into(),
+            smtp_security: "tls".into(),
+            username: String::new(),
+            password: String::new(),
+        }
+    }
+
+    fn from_account(account: &Account) -> Self {
+        Self {
+            id: Some(account.id),
+            name: account.name.clone(),
+            email: account.email.clone(),
+            imap_host: account.imap_host.clone(),
+            imap_port: account.imap_port.to_string(),
+            imap_security: account.imap_security.clone(),
+            smtp_host: account.smtp_host.clone(),
+            smtp_port: account.smtp_port.to_string(),
+            smtp_security: account.smtp_security.clone(),
+            username: account.username.clone(),
+            password: String::new(),
+        }
+    }
+
+    fn to_input(&self) -> Result<AccountInput, String> {
+        let imap_port: u16 = self
+            .imap_port
+            .trim()
+            .parse()
+            .map_err(|_| "Порт IMAP должен быть числом от 1 до 65535.".to_string())?;
+        let smtp_port: u16 = self
+            .smtp_port
+            .trim()
+            .parse()
+            .map_err(|_| "Порт SMTP должен быть числом от 1 до 65535.".to_string())?;
+        if imap_port == 0 || smtp_port == 0 {
+            return Err("Порт должен быть от 1 до 65535.".into());
+        }
+        Ok(AccountInput {
+            id: self.id,
+            name: self.name.trim().to_string(),
+            email: self.email.trim().to_string(),
+            imap_host: self.imap_host.trim().to_string(),
+            imap_port,
+            imap_security: self.imap_security.clone(),
+            smtp_host: self.smtp_host.trim().to_string(),
+            smtp_port,
+            smtp_security: self.smtp_security.clone(),
+            username: self.username.trim().to_string(),
+            password: if self.password.is_empty() {
+                None
+            } else {
+                Some(self.password.clone())
+            },
+        })
+    }
+}
+
+fn update_account_form(ui: Ui, apply: impl FnOnce(&mut AccountForm)) {
+    ui.account_form.update(|form| {
+        if let Some(form) = form {
+            apply(form);
+        }
+    });
+}
+
+// ───────────────────────────── application state ─────────────────────────────
+
+#[derive(Clone, Copy)]
+struct Ui {
+    accounts: RwSignal<Vec<Account>>,
+    selected_account: RwSignal<Option<i64>>,
+    folders: RwSignal<Vec<Folder>>,
+    selected_folder: RwSignal<Option<String>>,
+    messages: RwSignal<Vec<MessageSummary>>,
+    total_messages: RwSignal<u32>,
+    search_input: RwSignal<String>,
+    search_query: RwSignal<String>,
+    selected_message: RwSignal<Option<MessageDetail>>,
+    show_html: RwSignal<bool>,
+    theme: RwSignal<String>,
+    view: RwSignal<&'static str>,
+    list_loading: RwSignal<bool>,
+    detail_loading: RwSignal<bool>,
+    syncing: RwSignal<bool>,
+    loading_more: RwSignal<bool>,
+    error: RwSignal<Option<String>>,
+    toast: RwSignal<Option<String>>,
+    compose: RwSignal<Option<ComposeDraft>>,
+    compose_busy: RwSignal<bool>,
+    compose_sending: RwSignal<bool>,
+    compose_error: RwSignal<Option<String>>,
+    compose_info: RwSignal<Option<String>>,
+    account_form: RwSignal<Option<AccountForm>>,
+    account_report: RwSignal<Option<ConnectionReport>>,
+    account_testing: RwSignal<bool>,
+    account_saving: RwSignal<bool>,
+    account_error: RwSignal<Option<String>>,
+    drafts: RwSignal<Option<Vec<ComposeDraft>>>,
+}
+
+impl Ui {
+    fn new() -> Self {
+        let theme = load_theme();
+        apply_theme(&theme);
+        Self {
+            accounts: RwSignal::new(Vec::new()),
+            selected_account: RwSignal::new(None),
+            folders: RwSignal::new(Vec::new()),
+            selected_folder: RwSignal::new(None),
+            messages: RwSignal::new(Vec::new()),
+            total_messages: RwSignal::new(0),
+            search_input: RwSignal::new(String::new()),
+            search_query: RwSignal::new(String::new()),
+            selected_message: RwSignal::new(None),
+            show_html: RwSignal::new(true),
+            theme: RwSignal::new(theme),
+            view: RwSignal::new("folders"),
+            list_loading: RwSignal::new(false),
+            detail_loading: RwSignal::new(false),
+            syncing: RwSignal::new(false),
+            loading_more: RwSignal::new(false),
+            error: RwSignal::new(None),
+            toast: RwSignal::new(None),
+            compose: RwSignal::new(None),
+            compose_busy: RwSignal::new(false),
+            compose_sending: RwSignal::new(false),
+            compose_error: RwSignal::new(None),
+            compose_info: RwSignal::new(None),
+            account_form: RwSignal::new(None),
+            account_report: RwSignal::new(None),
+            account_testing: RwSignal::new(false),
+            account_saving: RwSignal::new(false),
+            account_error: RwSignal::new(None),
+            drafts: RwSignal::new(None),
+        }
+    }
+
+    fn bootstrap(self) {
+        spawn_local(async move {
+            match api::list_accounts().await {
+                Ok(accounts) => {
+                    self.accounts.set(accounts.clone());
+                    if let Some(first) = accounts.first() {
+                        self.select_account(first.id);
+                    }
+                }
+                Err(error) => self.error.set(Some(error)),
+            }
+        });
+    }
+
+    async fn reload_accounts(self, preferred: Option<i64>) {
+        match api::list_accounts().await {
+            Ok(accounts) => {
+                self.accounts.set(accounts.clone());
+                let next = preferred
+                    .filter(|id| accounts.iter().any(|account| account.id == *id))
+                    .or_else(|| {
+                        self.selected_account
+                            .get()
+                            .filter(|id| accounts.iter().any(|account| account.id == *id))
+                    })
+                    .or_else(|| accounts.first().map(|account| account.id));
+                if let Some(id) = next {
+                    if preferred.is_some() || self.selected_account.get() != Some(id) || self.folders.get().is_empty() {
+                        self.select_account(id);
+                    }
+                } else {
+                    self.selected_account.set(None);
+                    self.selected_folder.set(None);
+                    self.folders.set(Vec::new());
+                    self.messages.set(Vec::new());
+                    self.selected_message.set(None);
+                    self.total_messages.set(0);
+                    self.view.set("folders");
+                }
+            }
+            Err(error) => self.error.set(Some(error)),
+        }
+    }
+
+    fn select_account(self, id: i64) {
+        spawn_local(async move { self.select_account_async(id).await });
+    }
+
+    async fn select_account_async(self, id: i64) {
+        self.selected_account.set(Some(id));
+        self.selected_folder.set(None);
+        self.selected_message.set(None);
+        self.folders.set(Vec::new());
+        self.messages.set(Vec::new());
+        self.total_messages.set(0);
+        self.search_input.set(String::new());
+        self.search_query.set(String::new());
+        self.view.set("folders");
+        self.error.set(None);
+        self.drafts.set(None);
+
+        let mut folders = match api::list_folders(id).await {
+            Ok(folders) => folders,
+            Err(error) => {
+                self.error.set(Some(error));
+                return;
+            }
+        };
+        if folders.is_empty() {
+            self.syncing.set(true);
+            let outcome = api::sync_mail(id, &SyncOptions::for_folder(None, 0)).await;
+            self.syncing.set(false);
+            match outcome {
+                Ok(outcome) => {
+                    self.toast.set(Some(outcome.message));
+                    match api::list_folders(id).await {
+                        Ok(loaded) => folders = loaded,
+                        Err(error) => {
+                            self.error.set(Some(error));
+                            return;
+                        }
+                    }
+                }
+                Err(error) => {
+                    self.error.set(Some(error));
+                    return;
+                }
+            }
+        }
+        self.folders.set(folders.clone());
+        if let Some(folder) = choose_initial_folder(&folders) {
+            self.select_folder(folder.name);
+        } else if self.error.get().is_none() {
+            self.error.set(Some("В аккаунте не найдено доступных папок.".into()));
+        }
+    }
+
+    fn select_folder(self, name: String) {
+        spawn_local(async move { self.select_folder_async(name).await });
+    }
+
+    async fn select_folder_async(self, name: String) {
+        self.selected_folder.set(Some(name));
+        self.selected_message.set(None);
+        self.search_input.set(String::new());
+        self.search_query.set(String::new());
+        self.view.set("list");
+        self.load_messages_n(PAGE).await;
+    }
+
+    async fn load_messages_n(self, limit: u32) {
+        let Some(account_id) = self.selected_account.get() else { return };
+        let Some(folder) = self.selected_folder.get() else { return };
+        self.list_loading.set(true);
+        let query = self.search_query.get();
+        let query = query.trim();
+        let search = if query.is_empty() { None } else { Some(query) };
+        match api::list_messages(account_id, &folder, 0, limit.min(MAX_VIEW as u32), search).await {
+            Ok(page) => {
+                self.messages.set(page.messages);
+                self.total_messages.set(page.total);
+            }
+            Err(error) => self.error.set(Some(error)),
+        }
+        self.list_loading.set(false);
+    }
+
+    async fn refresh(self) {
+        if self.syncing.get() {
+            return;
+        }
+        let Some(account_id) = self.selected_account.get() else {
+            return;
+        };
+        let folder = self.selected_folder.get();
+        self.syncing.set(true);
+        self.error.set(None);
+        let options = SyncOptions::for_folder(folder.clone(), 0);
+        match api::sync_mail(account_id, &options).await {
+            Ok(outcome) => self.toast.set(Some(outcome.message)),
+            Err(error) => self.error.set(Some(error)),
+        }
+        if let Ok(loaded) = api::list_folders(account_id).await {
+            self.folders.set(loaded.clone());
+            let still_exists = folder
+                .as_ref()
+                .is_some_and(|name| loaded.iter().any(|item| item.name == *name));
+            if !still_exists {
+                if let Some(next) = choose_initial_folder(&loaded) {
+                    self.selected_folder.set(Some(next.name));
+                }
+            }
+        }
+        if self.selected_folder.get().is_some() {
+            self.load_messages_n(PAGE).await;
+        }
+        self.syncing.set(false);
+    }
+
+    async fn load_more(self) {
+        if self.loading_more.get() || !self.search_query.get().trim().is_empty() {
+            return;
+        }
+        let Some(account_id) = self.selected_account.get() else { return };
+        let Some(folder) = self.selected_folder.get() else { return };
+        let cached = self.messages.with(|messages| messages.len());
+        if cached >= MAX_VIEW {
+            self.toast.set(Some("Показано максимальное число писем. Уточните поиск или перейдите в другую папку.".into()));
+            return;
+        }
+        self.loading_more.set(true);
+        let result = api::sync_mail(
+            account_id,
+            &SyncOptions::for_folder(Some(folder.clone()), cached as u32),
+        )
+        .await;
+        self.loading_more.set(false);
+        match result {
+            Ok(_) => {
+                if let Ok(loaded) = api::list_folders(account_id).await {
+                    self.folders.set(loaded);
+                }
+                self.load_messages_n((cached as u32 + PAGE).min(MAX_VIEW as u32)).await;
+            }
+            Err(error) => self.error.set(Some(error)),
+        }
+    }
+
+    async fn search_now(self) {
+        let query = self.search_input.get().trim().to_string();
+        self.search_query.set(query.clone());
+        let limit = if query.is_empty() { PAGE } else { 200 };
+        self.load_messages_n(limit).await;
+    }
+
+    async fn clear_search(self) {
+        self.search_input.set(String::new());
+        self.search_query.set(String::new());
+        self.load_messages_n(PAGE).await;
+    }
+
+    fn can_load_more(&self) -> bool {
+        if !self.search_query.get().trim().is_empty() {
+            return false;
+        }
+        let Some(folder) = self.selected_folder.get() else { return false };
+        let remote_total = self.folders.with(|folders| {
+            folders
+                .iter()
+                .find(|item| item.name == folder)
+                .map(|item| item.total_count as usize)
+                .unwrap_or(0)
+        });
+        let local_len = self.messages.with(|messages| messages.len());
+        let local_total = self.total_messages.get() as usize;
+        local_len < MAX_VIEW && local_len < remote_total.max(local_total)
+    }
+
+    fn open_message(self, id: i64, allow_remote_images: bool) {
+        spawn_local(async move { self.open_message_async(id, allow_remote_images).await });
+    }
+
+    async fn open_message_async(self, id: i64, allow_remote_images: bool) {
+        if self.detail_loading.get() {
+            return;
+        }
+        self.detail_loading.set(true);
+        self.view.set("reader");
+        if !allow_remote_images {
+            self.selected_message.set(None);
+        }
+        match api::get_message(id, allow_remote_images).await {
+            Ok(detail) => {
+                let has_html = !detail.body_html.trim().is_empty();
+                let was_unread = !detail.message.is_read;
+                self.show_html.set(has_html);
+                self.selected_message.set(Some(detail));
+                // Opening an unread letter asks the server to mark it read.
+                // Failure must not prevent reading the already loaded body.
+                if was_unread && !allow_remote_images && api::set_flags(id, Some(true), None).await.is_ok() {
+                    self.set_read_local(id, true);
+                    if let Some(account_id) = self.selected_account.get() {
+                        if let Ok(folders) = api::list_folders(account_id).await {
+                            self.folders.set(folders);
+                        }
+                    }
+                }
+            }
+            Err(error) => self.error.set(Some(error)),
+        }
+        self.detail_loading.set(false);
+    }
+
+    fn set_read_local(self, id: i64, read: bool) {
+        self.messages.update(|messages| {
+            if let Some(message) = messages.iter_mut().find(|message| message.id == id) {
+                message.is_read = read;
+            }
+        });
+        self.selected_message.update(|detail| {
+            if let Some(detail) = detail {
+                if detail.message.id == id {
+                    detail.message.is_read = read;
+                }
+            }
+        });
+    }
+
+    async fn toggle_read_current(self) {
+        let Some(detail) = self.selected_message.get() else { return };
+        let id = detail.message.id;
+        let read = !detail.message.is_read;
+        match api::set_flags(id, Some(read), None).await {
+            Ok(_) => {
+                self.set_read_local(id, read);
+                if let Some(account_id) = self.selected_account.get() {
+                    if let Ok(folders) = api::list_folders(account_id).await {
+                        self.folders.set(folders);
+                    }
+                }
+            }
+            Err(error) => self.error.set(Some(format!("Не удалось изменить статус прочтения: {error}"))),
+        }
+    }
+
+    async fn toggle_star(self, id: i64) {
+        let current = self
+            .selected_message
+            .with(|detail| {
+                detail
+                    .as_ref()
+                    .filter(|detail| detail.message.id == id)
+                    .map(|detail| detail.message.is_starred)
+            })
+            .or_else(|| {
+                self.messages.with(|messages| {
+                    messages.iter().find(|message| message.id == id).map(|message| message.is_starred)
+                })
+            })
+            .unwrap_or(false);
+        let starred = !current;
+        match api::set_flags(id, None, Some(starred)).await {
+            Ok(_) => {
+                self.messages.update(|messages| {
+                    if let Some(message) = messages.iter_mut().find(|message| message.id == id) {
+                        message.is_starred = starred;
+                    }
+                });
+                self.selected_message.update(|detail| {
+                    if let Some(detail) = detail {
+                        if detail.message.id == id {
+                            detail.message.is_starred = starred;
+                        }
+                    }
+                });
+            }
+            Err(error) => self.error.set(Some(format!("Не удалось изменить пометку: {error}"))),
+        }
+    }
+
+    async fn reload_folder_lists(self, account_id: i64) {
+        if let Ok(folders) = api::list_folders(account_id).await {
+            self.folders.set(folders);
+        }
+        self.load_messages_n(PAGE).await;
+    }
+
+    async fn delete_current(self) {
+        let Some(detail) = self.selected_message.get() else { return };
+        let id = detail.message.id;
+        let folder = detail.message.folder.clone();
+        let is_trash = self.folders.with(|folders| {
+            folders
+                .iter()
+                .any(|item| item.name == folder && item.special_use == "trash")
+        });
+        if is_trash
+            && !confirm("Это письмо уже в корзине. Удалить его безвозвратно?")
+        {
+            return;
+        }
+        match api::delete_message(id).await {
+            Ok(outcome) => {
+                self.toast.set(Some(outcome.message));
+                self.selected_message.set(None);
+                self.view.set("list");
+                if let Some(account_id) = self.selected_account.get() {
+                    self.reload_folder_lists(account_id).await;
+                }
+            }
+            Err(error) => self.error.set(Some(format!("Не удалось удалить письмо: {error}"))),
+        }
+    }
+
+    async fn move_current(self, target_folder: String) {
+        let Some(detail) = self.selected_message.get() else { return };
+        if target_folder.is_empty() {
+            return;
+        }
+        let id = detail.message.id;
+        match api::move_message(id, &target_folder).await {
+            Ok(outcome) => {
+                self.toast.set(Some(outcome.message));
+                self.selected_message.set(None);
+                self.view.set("list");
+                if let Some(account_id) = self.selected_account.get() {
+                    self.reload_folder_lists(account_id).await;
+                }
+            }
+            Err(error) => self.error.set(Some(format!("Не удалось переместить письмо: {error}"))),
+        }
+    }
+
+    fn open_compose(self, kind: &'static str, message_id: Option<i64>) {
+        spawn_local(async move {
+            let Some(account_id) = self.selected_account.get() else {
+                self.error.set(Some("Сначала добавьте и выберите аккаунт.".into()));
+                return;
+            };
+            match api::compose_start(kind, message_id, Some(account_id)).await {
+                Ok(draft) => {
+                    self.compose_error.set(None);
+                    self.compose_info.set(None);
+                    self.compose_sending.set(false);
+                    self.compose_busy.set(false);
+                    self.compose.set(Some(draft));
+                }
+                Err(error) => self.error.set(Some(error)),
+            }
+        });
+    }
+
+    fn close_compose(self) {
+        if self.compose_sending.get() {
+            return;
+        }
+        let has_draft = self.compose.with(|draft| draft.is_some());
+        if !has_draft {
+            return;
+        }
+        if !confirm("Закрыть редактор письма? Несохранённые изменения будут потеряны.") {
+            return;
+        }
+        self.compose.set(None);
+        self.compose_error.set(None);
+        self.compose_info.set(None);
+    }
+
+    async fn save_compose_draft(self, close_after: bool) {
+        if self.compose_busy.get() || self.compose_sending.get() {
+            return;
+        }
+        let Some(draft) = self.compose.get() else { return };
+        self.compose_busy.set(true);
+        self.compose_error.set(None);
+        match api::save_draft(&draft).await {
+            Ok(saved) => {
+                self.compose.set(Some(saved));
+                if close_after {
+                    self.compose.set(None);
+                    self.compose_info.set(None);
+                    self.toast.set(Some("Черновик сохранён.".into()));
+                } else {
+                    self.compose_info.set(Some("Черновик сохранён.".into()));
+                }
+            }
+            Err(error) => self.compose_error.set(Some(error)),
+        }
+        self.compose_busy.set(false);
+    }
+
+    async fn send_compose(self) {
+        if self.compose_busy.get() || self.compose_sending.get() {
+            return;
+        }
+        let Some(draft) = self.compose.get() else { return };
+        let mut problems = Vec::new();
+        if draft.to.trim().is_empty() && draft.cc.trim().is_empty() && draft.bcc.trim().is_empty() {
+            problems.push("Укажите хотя бы одного получателя.");
+        }
+        if draft.subject.trim().is_empty() {
+            problems.push("Укажите тему письма.");
+        }
+        if !problems.is_empty() {
+            self.compose_error.set(Some(problems.join(" ")));
+            return;
+        }
+        let account_id = draft.account_id;
+        let request = SendRequest {
+            draft_id: draft.id,
+            account_id,
+            to: draft.to.clone(),
+            cc: draft.cc.clone(),
+            bcc: draft.bcc.clone(),
+            subject: draft.subject.clone(),
+            text_body: draft.text_body.clone(),
+            in_reply_to: draft.in_reply_to.clone(),
+            references: draft.references.clone(),
+            attachments: draft.attachments.clone(),
+        };
+        self.compose_sending.set(true);
+        self.compose_error.set(None);
+        self.compose_info.set(Some("Отправляем письмо…".into()));
+        match api::send_mail(&request).await {
+            Ok(result) => {
+                self.compose_sending.set(false);
+                self.compose.set(None);
+                self.compose_info.set(None);
+                let mut message = "Письмо отправлено.".to_string();
+                if let Some(warning) = result.warning {
+                    message.push(' ');
+                    message.push_str(&warning);
+                }
+                self.toast.set(Some(message));
+                // Best-effort refresh of the Sent folder in the background.
+                let ui = self;
+                spawn_local(async move {
+                    if ui.selected_account.get() != Some(account_id) {
+                        return;
+                    }
+                    if let Ok(folders) = api::list_folders(account_id).await {
+                        ui.folders.set(folders.clone());
+                        if let Some(sent) = folders
+                            .iter()
+                            .find(|folder| folder.special_use == "sent")
+                            .cloned()
+                        {
+                            let _ = api::sync_mail(
+                                account_id,
+                                &SyncOptions::for_folder(Some(sent.name.clone()), 0),
+                            )
+                            .await;
+                            if let Ok(updated) = api::list_folders(account_id).await {
+                                ui.folders.set(updated);
+                            }
+                            if ui.selected_folder.get().as_deref() == Some(sent.name.as_str()) {
+                                ui.load_messages_n(PAGE).await;
+                            }
+                        }
+                    }
+                });
+            }
+            Err(error) => {
+                self.compose_sending.set(false);
+                self.compose_info.set(None);
+                self.compose_error.set(Some(error));
+            }
+        }
+    }
+
+    async fn pick_attachments(self) {
+        if self.compose_busy.get() || self.compose_sending.get() {
+            return;
+        }
+        self.compose_busy.set(true);
+        self.compose_error.set(None);
+        match api::pick_attachments().await {
+            Ok(picked) => {
+                if !picked.is_empty() {
+                    self.compose.update(|draft| {
+                        if let Some(draft) = draft {
+                            for attachment in picked {
+                                if draft.attachments.len() < 50 {
+                                    draft.attachments.push(attachment);
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+            Err(error) => self.compose_error.set(Some(error)),
+        }
+        self.compose_busy.set(false);
+    }
+
+    fn remove_attachment(self, index: usize) {
+        self.compose.update(|draft| {
+            if let Some(draft) = draft {
+                if index < draft.attachments.len() {
+                    draft.attachments.remove(index);
+                }
+            }
+        });
+    }
+
+    fn open_account_form(self, account: Option<Account>) {
+        let form = match account {
+            Some(account) => AccountForm::from_account(&account),
+            None => AccountForm::blank(),
+        };
+        self.account_report.set(None);
+        self.account_error.set(None);
+        self.account_testing.set(false);
+        self.account_saving.set(false);
+        self.account_form.set(Some(form));
+    }
+
+    fn close_account_form(self) {
+        if self.account_testing.get() || self.account_saving.get() {
+            return;
+        }
+        self.account_form.set(None);
+        self.account_report.set(None);
+        self.account_error.set(None);
+    }
+
+    async fn test_account_form(self) {
+        if self.account_testing.get() || self.account_saving.get() {
+            return;
+        }
+        let Some(form) = self.account_form.get() else { return };
+        let input = match form.to_input() {
+            Ok(input) => input,
+            Err(error) => {
+                self.account_error.set(Some(error));
+                return;
+            }
+        };
+        self.account_testing.set(true);
+        self.account_error.set(None);
+        self.account_report.set(None);
+        match api::test_connection(&input).await {
+            Ok(report) => self.account_report.set(Some(report)),
+            Err(error) => self.account_error.set(Some(error)),
+        }
+        self.account_testing.set(false);
+    }
+
+    async fn save_account_form(self) {
+        if self.account_testing.get() || self.account_saving.get() {
+            return;
+        }
+        let Some(form) = self.account_form.get() else { return };
+        let input = match form.to_input() {
+            Ok(input) => input,
+            Err(error) => {
+                self.account_error.set(Some(error));
+                return;
+            }
+        };
+        self.account_saving.set(true);
+        self.account_error.set(None);
+        match api::save_account(&input).await {
+            Ok(account) => {
+                self.account_saving.set(false);
+                self.account_form.set(None);
+                self.account_report.set(None);
+                self.toast.set(Some("Аккаунт сохранён.".into()));
+                self.reload_accounts(Some(account.id)).await;
+            }
+            Err(error) => {
+                self.account_saving.set(false);
+                self.account_error.set(Some(error));
+            }
+        }
+    }
+
+    async fn delete_account_current(self) {
+        if self.account_testing.get() || self.account_saving.get() {
+            return;
+        }
+        let Some(form) = self.account_form.get() else { return };
+        let Some(id) = form.id else { return };
+        let label = if form.email.trim().is_empty() {
+            form.name.clone()
+        } else {
+            form.email.clone()
+        };
+        if !confirm(&format!(
+            "Удалить аккаунт {label}? Локальный кэш писем этого аккаунта и сохранённый пароль будут удалены. Письма на сервере не изменятся."
+        )) {
+            return;
+        }
+        self.account_saving.set(true);
+        self.account_error.set(None);
+        match api::delete_account(id).await {
+            Ok(()) => {
+                self.account_saving.set(false);
+                self.account_form.set(None);
+                self.account_report.set(None);
+                if self.selected_account.get() == Some(id) {
+                    self.selected_account.set(None);
+                }
+                self.toast.set(Some("Аккаунт удалён с этого устройства.".into()));
+                self.reload_accounts(None).await;
+            }
+            Err(error) => {
+                self.account_saving.set(false);
+                self.account_error.set(Some(error));
+            }
+        }
+    }
+
+    async fn load_drafts(self) {
+        let Some(account_id) = self.selected_account.get() else {
+            self.toast.set(Some("Сначала выберите аккаунт.".into()));
+            return;
+        };
+        match api::list_drafts(account_id).await {
+            Ok(list) => self.drafts.set(Some(list)),
+            Err(error) => self.error.set(Some(error)),
+        }
+    }
+
+    fn open_draft(self, draft: ComposeDraft) {
+        self.drafts.set(None);
+        self.compose_error.set(None);
+        self.compose_info.set(None);
+        self.compose_sending.set(false);
+        self.compose.set(Some(draft));
+    }
+
+    async fn delete_draft_id(self, id: i64) {
+        match api::delete_draft(id).await {
+            Ok(()) => {
+                if self.compose.with(|draft| draft.as_ref().and_then(|draft| draft.id) == Some(id)) {
+                    self.compose.update(|draft| {
+                        if let Some(draft) = draft {
+                            draft.id = None;
+                        }
+                    });
+                }
+                self.load_drafts().await;
+            }
+            Err(error) => self.error.set(Some(error)),
+        }
+    }
+
+    async fn open_external(self, url: String) {
+        if let Err(error) = api::open_url(&url).await {
+            self.error.set(Some(format!("Не удалось открыть ссылку: {error}")));
+        }
+    }
+
+    async fn attachment_action(self, id: i64, save: bool) {
+        let result = if save {
+            api::save_attachment(id).await
+        } else {
+            api::open_attachment(id).await
+        };
+        match result {
+            Ok(outcome) => {
+                if !outcome.message.is_empty() {
+                    self.toast.set(Some(outcome.message));
+                }
+            }
+            Err(error) => self.error.set(Some(error)),
+        }
+    }
+
+    fn toggle_theme(self) {
+        let next = if self.theme.get() == "dark" { "light" } else { "dark" };
+        self.theme.set(next.to_string());
+        save_theme(next);
+    }
+}
+
+// ───────────────────────────── application shell ─────────────────────────────
+
+#[component]
+pub fn App() -> impl IntoView {
+    let ui = Ui::new();
+    ui.bootstrap();
+
+    // Desktop shortcuts. Plain letters are ignored while an input is focused or
+    // an overlay is open; Escape only dismisses the top-most layer.
+    let hotkeys = window_event_listener(leptos::ev::keydown, move |event| {
+        let key = event.key();
+        if ui.compose.get().is_some() || ui.account_form.get().is_some() || ui.drafts.get().is_some() {
+            if key == "Escape" {
+                if ui.compose.get().is_some() {
+                    ui.close_compose();
+                } else if ui.account_form.get().is_some() {
+                    ui.close_account_form();
+                } else {
+                    ui.drafts.set(None);
+                }
+            }
+            return;
+        }
+
+        let active_tag = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.active_element())
+            .map(|element| element.tag_name())
+            .unwrap_or_default();
+        let typing = matches!(active_tag.as_str(), "INPUT" | "TEXTAREA" | "SELECT");
+
+        if key == "Escape" {
+            if !typing && ui.selected_message.get().is_some() {
+                ui.selected_message.set(None);
+                ui.view.set("list");
+            }
+            return;
+        }
+        if typing || event.ctrl_key() || event.meta_key() || event.alt_key() {
+            return;
+        }
+
+        match key.as_str() {
+            "j" | "k" => {
+                let forward = key == "j";
+                let target = ui.messages.with(|messages| {
+                    if messages.is_empty() {
+                        return None;
+                    }
+                    if let Some(index) = ui
+                        .selected_message
+                        .get()
+                        .map(|detail| detail.message.id)
+                        .and_then(|id| messages.iter().position(|message| message.id == id))
+                    {
+                        if forward {
+                            messages.get(index + 1).map(|message| message.id)
+                        } else {
+                            index.checked_sub(1).and_then(|previous| messages.get(previous).map(|message| message.id))
+                        }
+                    } else if forward {
+                        messages.first().map(|message| message.id)
+                    } else {
+                        messages.last().map(|message| message.id)
+                    }
+                });
+                if let Some(id) = target {
+                    ui.open_message(id, false);
+                }
+                event.prevent_default();
+            }
+            "c" => {
+                if ui.selected_account.get().is_some() {
+                    ui.open_compose("new", None);
+                    event.prevent_default();
+                }
+            }
+            "r" => {
+                if let Some(detail) = ui.selected_message.get() {
+                    ui.open_compose("reply", Some(detail.message.id));
+                    event.prevent_default();
+                }
+            }
+            "s" => {
+                if let Some(detail) = ui.selected_message.get() {
+                    spawn_local(async move { ui.toggle_star(detail.message.id).await });
+                    event.prevent_default();
+                }
+            }
+            "u" => {
+                if ui.selected_message.get().is_some() {
+                    spawn_local(async move { ui.toggle_read_current().await });
+                    event.prevent_default();
+                }
+            }
+            "/" => {
+                if let Some(input) = web_sys::window()
+                    .and_then(|window| window.document())
+                    .and_then(|document| document.get_element_by_id("mail-search"))
+                    .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+                {
+                    let _ = input.focus();
+                    event.prevent_default();
+                }
+            }
+            _ => {}
+        }
+    });
+    on_cleanup(move || hotkeys.remove());
+
+    view! {
+        <div
+            class="app"
+            data-view=move || ui.view.get()
+            data-theme=move || ui.theme.get()
+        >
+            <Topbar ui />
+            {move || match ui.error.get() {
+                Some(error) => view! {
+                    <div class="banner error" role="alert">
+                        <span>{error}</span>
+                        <button class="banner-close" aria-label="Закрыть сообщение" on:click=move |_| ui.error.set(None)>"×"</button>
+                    </div>
+                }.into_any(),
+                None => ().into_any(),
+            }}
+            {move || {
+                if ui.accounts.get().is_empty() {
+                    view! { <Onboarding ui /> }.into_any()
+                } else {
+                    view! {
+                        <main class="workspace">
+                            <FolderPane ui />
+                            <ListPane ui />
+                            <ReaderPane ui />
+                        </main>
+                    }.into_any()
+                }
+            }}
+            <Show when=move || ui.account_form.get().is_some()>
+                <AccountModal ui />
+            </Show>
+            <Show when=move || ui.compose.get().is_some()>
+                <ComposeOverlay ui />
+            </Show>
+            <Show when=move || ui.drafts.get().is_some()>
+                <DraftsOverlay ui />
+            </Show>
+            {move || match ui.toast.get() {
+                Some(message) => view! {
+                    <div class="toast" role="status">
+                        <span>{message}</span>
+                        <button class="toast-close" aria-label="Скрыть уведомление" on:click=move |_| ui.toast.set(None)>"×"</button>
+                    </div>
+                }.into_any(),
+                None => ().into_any(),
+            }}
+        </div>
+    }
+}
+
+#[component]
+fn Topbar(ui: Ui) -> impl IntoView {
+    let account_label = move || {
+        ui.accounts.with(|accounts| {
+            ui.selected_account
+                .get()
+                .and_then(|id| accounts.iter().find(|account| account.id == id))
+                .map(|account| {
+                    if account.name.trim().is_empty() {
+                        account.email.clone()
+                    } else {
+                        account.name.clone()
+                    }
+                })
+                .unwrap_or_default()
+        })
+    };
+    view! {
+        <header class="topbar">
+            <div class="brand">
+                <span class="brand-mark">"✉"</span>
+                <span class="brand-name">"NEUN "<b>"Mail"</b></span>
+            </div>
+            <span class="topbar-account">{account_label}</span>
+            <div class="topbar-actions">
+                <button
+                    class="btn ghost"
+                    title="Обновить текущую папку"
+                    disabled=move || ui.syncing.get()
+                        || ui.selected_account.get().is_none()
+                        || ui.selected_folder.get().is_none()
+                    on:click=move |_| spawn_local(async move { ui.refresh().await })
+                >
+                    <span class="spin" class:spinning=move || ui.syncing.get()>"↻"</span>
+                    <span class="hide-mobile">"Обновить"</span>
+                </button>
+                <button
+                    class="btn primary"
+                    disabled=move || ui.selected_account.get().is_none()
+                    on:click=move |_| ui.open_compose("new", None)
+                >
+                    <span>"✎"</span>
+                    <span class="hide-mobile">"Написать"</span>
+                </button>
+                <button
+                    class="btn ghost icon-only"
+                    title="Переключить тему"
+                    aria-label="Переключить тему"
+                    on:click=move |_| ui.toggle_theme()
+                >
+                    {move || if ui.theme.get() == "dark" { "☀" } else { "☾" }}
+                </button>
+            </div>
+        </header>
+    }
+}
+
+#[component]
+fn Onboarding(ui: Ui) -> impl IntoView {
+    view! {
+        <main class="onboarding">
+            <section class="welcome-card">
+                <div class="welcome-mark">"✉"</div>
+                <p class="eyebrow">"NEUN MAIL · MVP"</p>
+                <h1>"Почта без лишнего шума"</h1>
+                <p class="welcome-lead">
+                    "Лёгкий кроссплатформенный клиент для IMAP/SMTP. Без рекламы, аналитики и лишних аккаунтов — ваш почтовый ящик остаётся вашим."
+                </p>
+                <div class="feature-grid">
+                    <div class="feature"><span>"01"</span><strong>"IMAP / SMTP"</strong><small>"Любой ящик с паролем приложения: TLS или STARTTLS."</small></div>
+                    <div class="feature"><span>"02"</span><strong>"Локальный кэш"</strong><small>"Письма сохраняются в SQLite на устройстве и открываются без сети."</small></div>
+                    <div class="feature"><span>"03"</span><strong>"Безопасный просмотр"</strong><small>"HTML очищается, внешние изображения загружаются только по кнопке."</small></div>
+                </div>
+                <button class="btn primary big" on:click=move |_| ui.open_account_form(None)>
+                    "＋ Добавить аккаунт"
+                </button>
+                <p class="fine-print">
+                    "Пароль хранится в защищённом хранилище ОС. NEUN Mail не отправляет данные третьим лицам."
+                </p>
+            </section>
+        </main>
+    }
+}
+
+// ───────────────────────────── folders pane ─────────────────────────────
+
+#[component]
+fn FolderPane(ui: Ui) -> impl IntoView {
+    let folder_count = move || ui.folders.with(|folders| folders.iter().filter(|folder| folder.selectable).count());
+    view! {
+        <aside class="pane pane-folders">
+            <div class="side-head">
+                <span class="section-label">"АККАУНТЫ"</span>
+                <button
+                    class="icon-btn"
+                    title="Добавить аккаунт"
+                    aria-label="Добавить аккаунт"
+                    on:click=move |_| ui.open_account_form(None)
+                >"＋"</button>
+            </div>
+            <div class="accounts">
+                <For
+                    each=move || ui.accounts.get()
+                    key=|account| account.id
+                    children=move |account| {
+                        let id = account.id;
+                        let name = account.name.clone();
+                        let email = account.email.clone();
+                        let display = if name.trim().is_empty() { email.clone() } else { name.clone() };
+                        let avatar = initials(&name, &email);
+                        let for_settings = account.clone();
+                        view! {
+                            <div class="account-row" class:active=move || ui.selected_account.get() == Some(id)>
+                                <button
+                                    class="account-main"
+                                    title=email.clone()
+                                    on:click=move |_| ui.select_account(id)
+                                >
+                                    <span class="avatar">{avatar}</span>
+                                    <span class="account-text">
+                                        <strong>{display}</strong>
+                                        <small>{email.clone()}</small>
+                                    </span>
+                                </button>
+                                <button
+                                    class="icon-btn"
+                                    title="Настройки аккаунта"
+                                    aria-label="Настройки аккаунта"
+                                    on:click=move |_| ui.open_account_form(Some(for_settings.clone()))
+                                >"⚙"</button>
+                            </div>
+                        }
+                    }
+                />
+            </div>
+            <div class="side-block">
+                <button class="btn subtle wide" on:click=move |_| ui.open_account_form(None)>
+                    "＋ Добавить аккаунт"
+                </button>
+                <button
+                    class="btn subtle wide"
+                    title="Локальные, ещё не отправленные черновики"
+                    on:click=move |_| spawn_local(async move { ui.load_drafts().await })
+                >"📝 Черновики"</button>
+            </div>
+            <div class="side-head folders-head">
+                <span class="section-label">"ПАПКИ"</span>
+                <span class="count-pill">{folder_count}</span>
+            </div>
+            <Show when=move || ui.syncing.get()>
+                <div class="sync-hint">
+                    <span class="spin spinning">"↻"</span>
+                    " Синхронизация…"
+                </div>
+            </Show>
+            <div class="folders">
+                <For
+                    each={move || ui.folders.get().into_iter().filter(|folder| folder.selectable).collect::<Vec<_>>()}
+                    key=|folder| folder.name.clone()
+                    children=move |folder| {
+                        let name = folder.name.clone();
+                        let name_for_class = name.clone();
+                        let name_for_click = name.clone();
+                        let for_title = folder.display_name.clone();
+                        let display = if folder.display_name.trim().is_empty() { name.clone() } else { folder.display_name.clone() };
+                        let icon = folder_icon(&folder.special_use);
+                        let unread = folder.unread_count;
+                        let total = folder.total_count;
+                        view! {
+                            <button
+                                class="folder-row"
+                                class:active=move || ui.selected_folder.get().as_deref() == Some(name_for_class.as_str())
+                                title=for_title
+                                on:click=move |_| ui.select_folder(name_for_click.clone())
+                            >
+                                <span class="folder-ico">{icon}</span>
+                                <span class="folder-name">{shorten(&display, 26)}</span>
+                                <Show when=move || (unread > 0)>
+                                    <span class="badge">{unread}</span>
+                                </Show>
+                                <Show when=move || (unread == 0 && total > 0)>
+                                    <span class="folder-count">{total}</span>
+                                </Show>
+                            </button>
+                        }
+                    }
+                />
+                <Show when=move || ui.folders.get().iter().all(|folder| !folder.selectable)>
+                    <div class="side-note">"Папок пока нет. Нажмите «Обновить»."</div>
+                </Show>
+            </div>
+        </aside>
+    }
+}
+
+// ───────────────────────────── message list ─────────────────────────────
+
+#[component]
+fn ListPane(ui: Ui) -> impl IntoView {
+    let title = move || {
+        ui.selected_folder.with(|selected| {
+            selected.as_ref().and_then(|name| {
+                ui.folders.with(|folders| {
+                    folders
+                        .iter()
+                        .find(|folder| &folder.name == name)
+                        .map(|folder| {
+                            if folder.display_name.trim().is_empty() {
+                                folder.name.clone()
+                            } else {
+                                folder.display_name.clone()
+                            }
+                        })
+                })
+            })
+        })
+        .unwrap_or_else(|| "Письма".into())
+    };
+    let count_label = move || {
+        let total = ui.total_messages.get();
+        if !ui.search_query.get().trim().is_empty() {
+            format!("Найдено: {total}")
+        } else if total == 0 {
+            "Писем нет".into()
+        } else {
+            format!("Писем: {total}")
+        }
+    };
+    view! {
+        <section class="pane pane-list">
+            <div class="pane-head">
+                <button
+                    class="btn ghost mobile-back"
+                    title="К папкам"
+                    aria-label="К папкам"
+                    on:click=move |_| ui.view.set("folders")
+                >"←"</button>
+                <div class="pane-head-text">
+                    <h2>{title}</h2>
+                    <small>{count_label}</small>
+                </div>
+            </div>
+            <div class="search-row">
+                <input
+                    id="mail-search"
+                    class="search-input"
+                    type="search"
+                    placeholder="Поиск по загруженным письмам"
+                    prop:value=move || ui.search_input.get()
+                    on:input=move |event| ui.search_input.set(target_value(&event))
+                    on:keydown=move |event| {
+                        if event.key() == "Enter" {
+                            spawn_local(async move { ui.search_now().await });
+                        }
+                    }
+                />
+                <button
+                    class="btn subtle"
+                    on:click=move |_| spawn_local(async move { ui.search_now().await })
+                >"Найти"</button>
+            </div>
+            <Show when=move || !ui.search_query.get().trim().is_empty()>
+                <div class="search-note">
+                    "Результаты по запросу «"{move || ui.search_query.get()}"»."
+                    <button
+                        class="link-btn"
+                        on:click=move |_| spawn_local(async move { ui.clear_search().await })
+                    >"Сбросить"</button>
+                </div>
+            </Show>
+            <div class="mail-list">
+                <Show when=move || ui.list_loading.get()>
+                    <div class="loading">"Загружаем письма…"</div>
+                </Show>
+                <Show when=move || !ui.list_loading.get() && ui.messages.get().is_empty()>
+                    <div class="empty">
+                        <div class="empty-art">"📭"</div>
+                        <h3>
+                            {move || if ui.search_query.get().trim().is_empty() {
+                                "В папке пока нет писем"
+                            } else {
+                                "Ничего не найдено"
+                            }}
+                        </h3>
+                        <p>
+                            {move || if ui.search_query.get().trim().is_empty() {
+                                "Нажмите «Обновить», чтобы проверить почту на сервере."
+                            } else {
+                                "Попробуйте изменить запрос. Поиск идёт по уже загруженным письмам."
+                            }}
+                        </p>
+                        <Show when=move || ui.search_query.get().trim().is_empty()>
+                            <button
+                                class="btn subtle"
+                                on:click=move |_| spawn_local(async move { ui.refresh().await })
+                            >"Обновить"</button>
+                        </Show>
+                    </div>
+                </Show>
+                <For
+                    each=move || ui.messages.get()
+                    key=|message| message.id
+                    children=move |message| {
+                        let id = message.id;
+                        let sender = sender_label(&message.sender_name, &message.sender_email);
+                        let subject = subject_label(&message.subject);
+                        let preview = shorten(message.preview.trim(), 130);
+                        let date = format_list_date(message.date_ts);
+                        let has_attachment = message.has_attachments;
+                        view! {
+                            <div
+                                class="mail-row"
+                                class:unread=move || ui.messages.with(|messages| {
+                                    messages.iter().find(|item| item.id == id).is_some_and(|item| !item.is_read)
+                                })
+                            >
+                                <button
+                                    class="mail-open"
+                                    on:click=move |_| ui.open_message(id, false)
+                                >
+                                    <span class="mail-top">
+                                        <span class="mail-sender">{sender}</span>
+                                        <span class="mail-date">{date}</span>
+                                    </span>
+                                    <span class="mail-subject">{subject}</span>
+                                    <span class="mail-preview">{preview}</span>
+                                </button>
+                                <div class="mail-tags">
+                                    <Show when=move || has_attachment>
+                                        <span class="attach-mark" title="Есть вложения">"📎"</span>
+                                    </Show>
+                                    <button
+                                        class="star-btn"
+                                        class:on=move || ui.messages.with(|messages| {
+                                            messages.iter().find(|item| item.id == id).is_some_and(|item| item.is_starred)
+                                        })
+                                        title="Отметить звездой"
+                                        aria-label="Отметить звездой"
+                                        on:click=move |_| spawn_local(async move { ui.toggle_star(id).await })
+                                    >
+                                        {move || if ui.messages.with(|messages| {
+                                            messages.iter().find(|item| item.id == id).is_some_and(|item| item.is_starred)
+                                        }) { "★" } else { "☆" }}
+                                    </button>
+                                </div>
+                            </div>
+                        }
+                    }
+                />
+            </div>
+            <Show when=move || ui.can_load_more()>
+                <button
+                    class="load-more"
+                    disabled=move || ui.loading_more.get()
+                    on:click=move |_| spawn_local(async move { ui.load_more().await })
+                >
+                    {move || if ui.loading_more.get() { "Загружаем…" } else { "Показать ещё" }}
+                </button>
+            </Show>
+        </section>
+    }
+}
+
+// ───────────────────────────── reading pane ─────────────────────────────
+
+#[component]
+fn ReaderPane(ui: Ui) -> impl IntoView {
+    view! {
+        <section class="pane pane-reader">
+            <Show when=move || ui.detail_loading.get()>
+                <div class="reader-loading"><span class="spin spinning">"↻"</span>" Открываем письмо…"</div>
+            </Show>
+            {move || {
+                let Some(detail) = ui.selected_message.get() else {
+                    return view! {
+                        <div class="reader-empty">
+                            <div class="empty-art">"✉"</div>
+                            <h2>"Выберите письмо"</h2>
+                            <p>"Здесь появится содержимое письма. Внешние изображения загружаются только по вашему согласию."</p>
+                        </div>
+                    }.into_any();
+                };
+                let id = detail.message.id;
+                let subject = subject_label(&detail.message.subject);
+                let sender_name = sender_label(&detail.message.sender_name, &detail.message.sender_email);
+                let sender_email = detail.message.sender_email.clone();
+                let from_line = if sender_name.eq_ignore_ascii_case(&sender_email) {
+                    sender_name.clone()
+                } else {
+                    format!("{sender_name} <{sender_email}>")
+                };
+                let avatar = initials(&detail.message.sender_name, &detail.message.sender_email);
+                let date = format_full_date(detail.message.date_ts);
+                let to = format_addresses(&detail.to);
+                let to_view = if to.is_empty() {
+                    ().into_any()
+                } else {
+                    view! { <div class="reader-recipients">"Кому: "{to}</div> }.into_any()
+                };
+                let cc = format_addresses(&detail.cc);
+                let cc_view = if cc.is_empty() {
+                    ().into_any()
+                } else {
+                    view! { <div class="reader-recipients">"Копия: "{cc}</div> }.into_any()
+                };
+                let has_html = !detail.body_html.trim().is_empty();
+                let has_text = !detail.body_text.trim().is_empty();
+                let blocked = detail.remote_images_blocked;
+                let remote_allowed = detail.allow_remote_images;
+                let current_folder = detail.message.folder.clone();
+                let current_folder_for_move = current_folder.clone();
+                view! {
+                    <div class="reader-scroll">
+                        <div class="reader-head">
+                            <p class="eyebrow">"ПИСЬМО"</p>
+                            <h1 class="reader-subject">{subject}</h1>
+                            <div class="reader-meta">
+                                <span class="avatar">{avatar}</span>
+                                <div class="reader-meta-text">
+                                    <div class="reader-from">{from_line}</div>
+                                    {to_view}
+                                    {cc_view}
+                                </div>
+                                <div class="reader-date">{date}</div>
+                            </div>
+                            <div class="reader-actions">
+                                <button
+                                    class="btn subtle"
+                                    on:click=move |_| ui.open_compose("reply", Some(id))
+                                >"↩ Ответить"</button>
+                                <button
+                                    class="btn subtle"
+                                    on:click=move |_| ui.open_compose("reply_all", Some(id))
+                                >"↩↩ Ответить всем"</button>
+                                <button
+                                    class="btn subtle"
+                                    on:click=move |_| ui.open_compose("forward", Some(id))
+                                >"↪ Переслать"</button>
+                                <button
+                                    class="btn ghost"
+                                    class:on=move || ui.selected_message.with(|item| {
+                                        item.as_ref().is_some_and(|item| item.message.is_starred)
+                                    })
+                                    title="Отметить звездой"
+                                    on:click=move |_| spawn_local(async move { ui.toggle_star(id).await })
+                                >
+                                    {move || if ui.selected_message.with(|item| {
+                                        item.as_ref().is_some_and(|item| item.message.is_starred)
+                                    }) { "★" } else { "☆" }}
+                                </button>
+                                <button
+                                    class="btn ghost"
+                                    on:click=move |_| spawn_local(async move { ui.toggle_read_current().await })
+                                >
+                                    {move || if ui.selected_message.with(|item| {
+                                        item.as_ref().is_some_and(|item| item.message.is_read)
+                                    }) { "Отметить непрочитанным" } else { "Отметить прочитанным" }}
+                                </button>
+                                <button
+                                    class="btn danger-ghost"
+                                    on:click=move |_| spawn_local(async move { ui.delete_current().await })
+                                >"Удалить"</button>
+                            </div>
+                            <div class="move-row">
+                                <label class="move-label" for="move-folder">"Переместить в"</label>
+                                <select
+                                    id="move-folder"
+                                    class="move-select"
+                                    on:change=move |event| {
+                                        let target = target_value(&event);
+                                        if !target.is_empty() {
+                                            spawn_local(async move { ui.move_current(target).await });
+                                        }
+                                    }
+                                >
+                                    <option value="">"Выберите папку…"</option>
+                                    <For
+                                        each={move || ui.folders.get().into_iter()
+                                            .filter(|folder| folder.selectable && folder.name != current_folder_for_move)
+                                            .collect::<Vec<_>>()}
+                                        key=|folder| folder.name.clone()
+                                        children=move |folder| {
+                                            let label = if folder.display_name.trim().is_empty() {
+                                                folder.name.clone()
+                                            } else {
+                                                folder.display_name.clone()
+                                            };
+                                            view! { <option value=folder.name.clone()>{label}</option> }
+                                        }
+                                    />
+                                </select>
+                                <Show when=move || (blocked > 0)>
+                                    {move || if remote_allowed {
+                                        view! {
+                                            <div class="remote-note">
+                                                <span>"Внешние изображения включены. "</span>
+                                                <span>"Часть изображений по HTTP осталась заблокирована: " {blocked} "."</span>
+                                            </div>
+                                        }.into_any()
+                                    } else {
+                                        view! {
+                                            <div class="remote-note">
+                                                <span>"Внешних изображений заблокировано: " {blocked} ". "</span>
+                                                <button
+                                                    class="link-btn"
+                                                    on:click=move |_| ui.open_message(id, true)
+                                                >"Показать изображения"</button>
+                                            </div>
+                                        }.into_any()
+                                    }}
+                                </Show>
+                            </div>
+                        </div>
+                        <div class="mail-toolbar">
+                            <div class="seg" role="group" aria-label="Формат просмотра">
+                                <button
+                                    class="seg-btn"
+                                    class:active=move || ui.show_html.get()
+                                    disabled=!has_html
+                                    on:click=move |_| ui.show_html.set(true)
+                                >"HTML"</button>
+                                <button
+                                    class="seg-btn"
+                                    class:active=move || !ui.show_html.get()
+                                    disabled=!has_text
+                                    on:click=move |_| ui.show_html.set(false)
+                                >"Текст"</button>
+                            </div>
+                            <span class="mail-toolbar-note">"Скрипты и опасные элементы удалены"</span>
+                        </div>
+                        <div class="mail-body">
+                            {move || {
+                                let Some(detail) = ui.selected_message.get() else {
+                                    return ().into_any();
+                                };
+                                if ui.show_html.get() && !detail.body_html.trim().is_empty() {
+                                    let document = wrap_email_html(&detail.body_html);
+                                    view! {
+                                        <iframe
+                                            class="mail-frame"
+                                            sandbox=""
+                                            srcdoc=document
+                                            title="Содержимое письма"
+                                        ></iframe>
+                                    }.into_any()
+                                } else if !detail.body_text.trim().is_empty() {
+                                    view! { <pre class="plain-body">{detail.body_text}</pre> }.into_any()
+                                } else {
+                                    view! {
+                                        <div class="empty-body">"В письме нет текста для отображения."</div>
+                                    }.into_any()
+                                }
+                            }}
+                        </div>
+                        <Show when=move || !extract_links(
+                            &ui.selected_message.with(|detail| detail.as_ref().map(|detail| detail.body_html.clone()).unwrap_or_default())
+                        ).is_empty()>
+                            <div class="mail-links">
+                                <span class="links-label">"Ссылки из письма:"</span>
+                                <For
+                                    each=move || ui.selected_message.get().map(|detail| extract_links(&detail.body_html)).unwrap_or_default()
+                                    key=|url| url.clone()
+                                    children=move |url| {
+                                        let label = short_url(&url);
+                                        let title = url.clone();
+                                        let url_for_click = url.clone();
+                                        view! {
+                                            <button
+                                                class="link-chip"
+                                                title=title
+                                                on:click=move |_| {
+                                                    let url = url_for_click.clone();
+                                                    spawn_local(async move { ui.open_external(url).await });
+                                                }
+                                            >{label}</button>
+                                        }
+                                    }
+                                />
+                            </div>
+                        </Show>
+                        <Show when=move || ui.selected_message.with(|detail| {
+                            detail.as_ref().is_some_and(|detail| !detail.attachments.is_empty())
+                        })>
+                            <div class="attachments">
+                                <h3>"Вложения"</h3>
+                                <For
+                                    each=move || ui.selected_message.get().map(|detail| detail.attachments).unwrap_or_default()
+                                    key=|attachment| attachment.id
+                                    children=move |attachment| {
+                                        let attachment_id = attachment.id;
+                                        let name = attachment.name.clone();
+                                        let title = name.clone();
+                                        let prefix = if attachment.is_inline { "🖼 " } else { "📎 " };
+                                        let size = format_size(attachment.size);
+                                        view! {
+                                            <div class="attachment-row">
+                                                <span class="attachment-name" title=title>{format!("{prefix}{name}")}</span>
+                                                <span class="attachment-size">{size}</span>
+                                                <div class="attachment-actions">
+                                                    <button
+                                                        class="btn small"
+                                                        on:click=move |_| spawn_local(async move { ui.attachment_action(attachment_id, false).await })
+                                                    >"Открыть"</button>
+                                                    <button
+                                                        class="btn small"
+                                                        on:click=move |_| spawn_local(async move { ui.attachment_action(attachment_id, true).await })
+                                                    >"Сохранить"</button>
+                                                </div>
+                                            </div>
+                                        }
+                                    }
+                                />
+                            </div>
+                        </Show>
+                    </div>
+                }.into_any()
+            }}
+        </section>
+    }
+}
+
+// ───────────────────────────── account settings modal ─────────────────────────────
+
+#[component]
+fn AccountModal(ui: Ui) -> impl IntoView {
+    view! {
+        <div class="overlay modal-overlay">
+            <div class="modal-card account-card" role="dialog" aria-modal="true" aria-label="Настройки аккаунта">
+                <div class="modal-head">
+                    <div>
+                        <h2>
+                            {move || if ui.account_form.with(|form| form.as_ref().is_some_and(|form| form.id.is_some())) {
+                                "Настройки аккаунта"
+                            } else {
+                                "Новый аккаунт"
+                            }}
+                        </h2>
+                        <p class="modal-sub">"IMAP для получения писем и SMTP для отправки. Поддерживаются TLS и STARTTLS."</p>
+                    </div>
+                    <button
+                        class="icon-btn"
+                        title="Закрыть"
+                        aria-label="Закрыть"
+                        on:click=move |_| ui.close_account_form()
+                    >"×"</button>
+                </div>
+                <div class="form-grid">
+                    <label class="field">
+                        <span>"Имя"</span>
+                        <input
+                            type="text"
+                            autocomplete="off"
+                            placeholder="Например, Работа"
+                            prop:value=move || ui.account_form.get().map(|form| form.name).unwrap_or_default()
+                            on:input=move |event| {
+                                let value = target_value(&event);
+                                update_account_form(ui, |form| form.name = value);
+                            }
+                        />
+                    </label>
+                    <label class="field">
+                        <span>"Адрес почты"</span>
+                        <input
+                            type="email"
+                            autocomplete="off"
+                            spellcheck="false"
+                            placeholder="name@example.com"
+                            prop:value=move || ui.account_form.get().map(|form| form.email).unwrap_or_default()
+                            on:input=move |event| {
+                                let value = target_value(&event);
+                                update_account_form(ui, |form| form.email = value);
+                            }
+                        />
+                    </label>
+                    <div class="form-divider">"Входящая почта — IMAP"</div>
+                    <div class="server-row">
+                        <label class="field server-host">
+                            <span>"Сервер"</span>
+                            <input
+                                type="text"
+                                autocomplete="off"
+                                spellcheck="false"
+                                placeholder="imap.example.com"
+                                prop:value=move || ui.account_form.get().map(|form| form.imap_host).unwrap_or_default()
+                                on:input=move |event| {
+                                    let value = target_value(&event);
+                                    update_account_form(ui, |form| form.imap_host = value);
+                                }
+                            />
+                        </label>
+                        <label class="field server-port">
+                            <span>"Порт"</span>
+                            <input
+                                type="number"
+                                min="1"
+                                max="65535"
+                                inputmode="numeric"
+                                prop:value=move || ui.account_form.get().map(|form| form.imap_port).unwrap_or_default()
+                                on:input=move |event| {
+                                    let value = target_value(&event);
+                                    update_account_form(ui, |form| form.imap_port = value);
+                                }
+                            />
+                        </label>
+                        <label class="field server-security">
+                            <span>"Защита"</span>
+                            <select
+                                prop:value=move || ui.account_form.get().map(|form| form.imap_security).unwrap_or_default()
+                                on:change=move |event| {
+                                    let value = target_value(&event);
+                                    update_account_form(ui, |form| form.imap_security = value);
+                                }
+                            >
+                                <option value="tls">"TLS / SSL"</option>
+                                <option value="starttls">"STARTTLS"</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="form-divider">"Исходящая почта — SMTP"</div>
+                    <div class="server-row">
+                        <label class="field server-host">
+                            <span>"Сервер"</span>
+                            <input
+                                type="text"
+                                autocomplete="off"
+                                spellcheck="false"
+                                placeholder="smtp.example.com"
+                                prop:value=move || ui.account_form.get().map(|form| form.smtp_host).unwrap_or_default()
+                                on:input=move |event| {
+                                    let value = target_value(&event);
+                                    update_account_form(ui, |form| form.smtp_host = value);
+                                }
+                            />
+                        </label>
+                        <label class="field server-port">
+                            <span>"Порт"</span>
+                            <input
+                                type="number"
+                                min="1"
+                                max="65535"
+                                inputmode="numeric"
+                                prop:value=move || ui.account_form.get().map(|form| form.smtp_port).unwrap_or_default()
+                                on:input=move |event| {
+                                    let value = target_value(&event);
+                                    update_account_form(ui, |form| form.smtp_port = value);
+                                }
+                            />
+                        </label>
+                        <label class="field server-security">
+                            <span>"Защита"</span>
+                            <select
+                                prop:value=move || ui.account_form.get().map(|form| form.smtp_security).unwrap_or_default()
+                                on:change=move |event| {
+                                    let value = target_value(&event);
+                                    update_account_form(ui, |form| form.smtp_security = value);
+                                }
+                            >
+                                <option value="tls">"TLS / SSL"</option>
+                                <option value="starttls">"STARTTLS"</option>
+                            </select>
+                        </label>
+                    </div>
+                    <label class="field wide">
+                        <span>"Логин"</span>
+                        <input
+                            type="text"
+                            autocomplete="username"
+                            spellcheck="false"
+                            placeholder="Обычно совпадает с адресом почты"
+                            prop:value=move || ui.account_form.get().map(|form| form.username).unwrap_or_default()
+                            on:input=move |event| {
+                                let value = target_value(&event);
+                                update_account_form(ui, |form| form.username = value);
+                            }
+                        />
+                    </label>
+                    <label class="field wide">
+                        <span>"Пароль приложения"</span>
+                        <input
+                            type="password"
+                            autocomplete="new-password"
+                            placeholder=move || if ui.account_form.with(|form| form.as_ref().is_some_and(|form| form.id.is_some())) {
+                                "Оставьте пустым, чтобы не менять"
+                            } else {
+                                "Пароль приложения, не основной пароль"
+                            }
+                            on:input=move |event| {
+                                let value = target_value(&event);
+                                update_account_form(ui, |form| form.password = value);
+                            }
+                        />
+                    </label>
+                    <p class="form-hint wide">
+                        "Пароль хранится только в защищённом хранилище ОС и не записывается в базу, журналы или репозиторий. Для Gmail, Яндекс Почты и других провайдеров обычно нужен пароль приложения."
+                    </p>
+                </div>
+                {move || match ui.account_report.get() {
+                    Some(report) => {
+                        let class = if report.ok { "report ok" } else { "report bad" };
+                        view! {
+                            <div class=class>
+                                <div class="report-title">
+                                    {if report.ok { "Соединение установлено" } else { "Проверка не пройдена" }}
+                                </div>
+                                <div>
+                                    <b>"IMAP: "</b>
+                                    {if report.imap_ok { "✓ " } else { "✗ " }}
+                                    {report.imap_message}
+                                </div>
+                                <div>
+                                    <b>"SMTP: "</b>
+                                    {if report.smtp_ok { "✓ " } else { "✗ " }}
+                                    {report.smtp_message}
+                                </div>
+                            </div>
+                        }.into_any()
+                    }
+                    None => ().into_any(),
+                }}
+                {move || match ui.account_error.get() {
+                    Some(error) => view! {
+                        <div class="form-error" role="alert">{error}</div>
+                    }.into_any(),
+                    None => ().into_any(),
+                }}
+                <div class="modal-foot">
+                    <Show when=move || ui.account_form.with(|form| form.as_ref().is_some_and(|form| form.id.is_some()))>
+                        <button
+                            class="btn danger-ghost"
+                            disabled=move || ui.account_saving.get() || ui.account_testing.get()
+                            on:click=move |_| spawn_local(async move { ui.delete_account_current().await })
+                        >"Удалить аккаунт"</button>
+                    </Show>
+                    <div class="foot-right">
+                        <button
+                            class="btn subtle"
+                            disabled=move || ui.account_testing.get() || ui.account_saving.get()
+                            on:click=move |_| spawn_local(async move { ui.test_account_form().await })
+                        >
+                            {move || if ui.account_testing.get() { "Проверяем…" } else { "Проверить соединение" }}
+                        </button>
+                        <button
+                            class="btn primary"
+                            disabled=move || ui.account_testing.get() || ui.account_saving.get()
+                            on:click=move |_| spawn_local(async move { ui.save_account_form().await })
+                        >
+                            {move || if ui.account_saving.get() { "Сохраняем…" } else { "Сохранить" }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+// ───────────────────────────── compose ─────────────────────────────
+
+#[component]
+fn ComposeOverlay(ui: Ui) -> impl IntoView {
+    let attachments_header = move || {
+        let count = ui.compose.with(|draft| draft.as_ref().map(|draft| draft.attachments.len()).unwrap_or(0));
+        if count == 0 {
+            "Вложения".to_string()
+        } else {
+            format!("Вложения · {count}")
+        }
+    };
+    let attachments_empty = move || {
+        ui.compose.with(|draft| draft.as_ref().is_some_and(|draft| draft.attachments.is_empty()))
+    };
+    view! {
+        <div class="overlay modal-overlay compose-backdrop">
+            <div class="compose-card" role="dialog" aria-modal="true" aria-label="Редактор письма">
+                <header class="compose-head">
+                    <div>
+                        <p class="eyebrow">"РЕДАКТОР"</p>
+                        <h2>
+                            {move || if ui.compose.with(|draft| draft.as_ref().and_then(|draft| draft.id).is_some()) {
+                                "Черновик"
+                            } else {
+                                "Новое письмо"
+                            }}
+                        </h2>
+                    </div>
+                    <div class="compose-head-actions">
+                        <button
+                            class="btn subtle"
+                            on:click=move |_| spawn_local(async move { ui.load_drafts().await })
+                        >"Черновики"</button>
+                        <button
+                            class="icon-btn"
+                            title="Закрыть редактор"
+                            aria-label="Закрыть редактор"
+                            on:click=move |_| ui.close_compose()
+                        >"×"</button>
+                    </div>
+                </header>
+                <div class="compose-fields">
+                    <label class="compose-line">
+                        <span>"Кому"</span>
+                        <input
+                            type="text"
+                            autocomplete="off"
+                            spellcheck="false"
+                            placeholder="name@example.com, Имя <name@example.com>"
+                            prop:value=move || ui.compose.get().map(|draft| draft.to).unwrap_or_default()
+                            on:input=move |event| {
+                                let value = target_value(&event);
+                                ui.compose.update(|draft| {
+                                    if let Some(draft) = draft {
+                                        draft.to = value;
+                                    }
+                                });
+                            }
+                        />
+                    </label>
+                    <label class="compose-line">
+                        <span>"Копия"</span>
+                        <input
+                            type="text"
+                            autocomplete="off"
+                            spellcheck="false"
+                            placeholder="Необязательно"
+                            prop:value=move || ui.compose.get().map(|draft| draft.cc).unwrap_or_default()
+                            on:input=move |event| {
+                                let value = target_value(&event);
+                                ui.compose.update(|draft| {
+                                    if let Some(draft) = draft {
+                                        draft.cc = value;
+                                    }
+                                });
+                            }
+                        />
+                    </label>
+                    <label class="compose-line">
+                        <span>"Скрытая копия"</span>
+                        <input
+                            type="text"
+                            autocomplete="off"
+                            spellcheck="false"
+                            placeholder="Необязательно"
+                            prop:value=move || ui.compose.get().map(|draft| draft.bcc).unwrap_or_default()
+                            on:input=move |event| {
+                                let value = target_value(&event);
+                                ui.compose.update(|draft| {
+                                    if let Some(draft) = draft {
+                                        draft.bcc = value;
+                                    }
+                                });
+                            }
+                        />
+                    </label>
+                    <label class="compose-line subject-line">
+                        <span>"Тема"</span>
+                        <input
+                            type="text"
+                            autocomplete="off"
+                            placeholder="Тема письма"
+                            prop:value=move || ui.compose.get().map(|draft| draft.subject).unwrap_or_default()
+                            on:input=move |event| {
+                                let value = target_value(&event);
+                                ui.compose.update(|draft| {
+                                    if let Some(draft) = draft {
+                                        draft.subject = value;
+                                    }
+                                });
+                            }
+                        />
+                    </label>
+                </div>
+                <div class="compose-editor">
+                    <textarea
+                        class="compose-text"
+                        placeholder="Текст письма…"
+                        prop:value=move || ui.compose.get().map(|draft| draft.text_body).unwrap_or_default()
+                        on:input=move |event| {
+                            let value = target_value(&event);
+                            ui.compose.update(|draft| {
+                                if let Some(draft) = draft {
+                                    draft.text_body = value;
+                                }
+                            });
+                        }
+                    ></textarea>
+                </div>
+                <div class="compose-attachments">
+                    <div class="attachments-head">
+                        <span class="section-label">{attachments_header}</span>
+                        <button
+                            class="btn small"
+                            disabled=move || ui.compose_busy.get() || ui.compose_sending.get()
+                            on:click=move |_| spawn_local(async move { ui.pick_attachments().await })
+                        >
+                            {move || if ui.compose_busy.get() && !ui.compose_sending.get() { "Выбор файлов…" } else { "＋ Прикрепить файл" }}
+                        </button>
+                    </div>
+                    <Show when=attachments_empty>
+                        <div class="muted small">
+                            "Файлы до 25 МБ каждый, суммарно до 40 МБ. Вложения хранятся в локальном кэше до отправки."
+                        </div>
+                    </Show>
+                    <For
+                        each=move || ui.compose.get().map(|draft| draft.attachments.into_iter().enumerate().collect::<Vec<_>>()).unwrap_or_default()
+                        key=|(index, attachment)| (*index, attachment.name.clone())
+                        children=move |(index, attachment)| {
+                            let name = attachment.name.clone();
+                            let size = format_size(attachment.size);
+                            view! {
+                                <div class="compose-attachment">
+                                    <span class="attachment-name" title=name.clone()>"📎 "{name.clone()}</span>
+                                    <span class="attachment-size">{size}</span>
+                                    <button
+                                        class="icon-btn"
+                                        title="Убрать вложение"
+                                        aria-label="Убрать вложение"
+                                        on:click=move |_| ui.remove_attachment(index)
+                                    >"×"</button>
+                                </div>
+                            }
+                        }
+                    />
+                </div>
+                {move || match ui.compose_error.get() {
+                    Some(error) => view! {
+                        <div class="form-error compose-message" role="alert">{error}</div>
+                    }.into_any(),
+                    None => ().into_any(),
+                }}
+                {move || match ui.compose_info.get() {
+                    Some(info) => view! {
+                        <div class="form-info compose-message" role="status">{info}</div>
+                    }.into_any(),
+                    None => ().into_any(),
+                }}
+                <footer class="compose-foot">
+                    <button
+                        class="btn ghost"
+                        disabled=move || ui.compose_sending.get()
+                        on:click=move |_| ui.close_compose()
+                    >"Отмена"</button>
+                    <button
+                        class="btn subtle"
+                        disabled=move || ui.compose_busy.get() || ui.compose_sending.get()
+                        on:click=move |_| spawn_local(async move { ui.save_compose_draft(false).await })
+                    >"Сохранить черновик"</button>
+                    <button
+                        class="btn primary"
+                        disabled=move || ui.compose_busy.get() || ui.compose_sending.get()
+                        on:click=move |_| spawn_local(async move { ui.send_compose().await })
+                    >
+                        {move || if ui.compose_sending.get() { "Отправляем…" } else { "Отправить" }}
+                    </button>
+                </footer>
+            </div>
+        </div>
+    }
+}
+
+// ───────────────────────────── local drafts ─────────────────────────────
+
+#[component]
+fn DraftsOverlay(ui: Ui) -> impl IntoView {
+    view! {
+        <div class="overlay modal-overlay">
+            <div class="modal-card drafts-card" role="dialog" aria-modal="true" aria-label="Черновики">
+                <div class="modal-head">
+                    <div>
+                        <h2>"Черновики"</h2>
+                        <p class="modal-sub">"Хранятся локально на этом устройстве. В серверную папку «Черновики» не загружаются."</p>
+                    </div>
+                    <button
+                        class="icon-btn"
+                        title="Закрыть"
+                        aria-label="Закрыть"
+                        on:click=move |_| ui.drafts.set(None)
+                    >"×"</button>
+                </div>
+                {move || match ui.drafts.get() {
+                    Some(list) if list.is_empty() => view! {
+                        <div class="empty small">
+                            <div class="empty-art">"📝"</div>
+                            <h3>"Сохранённых черновиков пока нет"</h3>
+                            <p>"Черновик можно сохранить из редактора письма."</p>
+                        </div>
+                    }.into_any(),
+                    Some(_) => view! {
+                        <div class="drafts-list">
+                            <For
+                                each=move || ui.drafts.get().unwrap_or_default()
+                                key=|draft| draft.id.unwrap_or(0)
+                                children=move |draft| {
+                                    let id = draft.id;
+                                    let title = subject_label(&draft.subject);
+                                    let recipient = if draft.to.trim().is_empty() {
+                                        "Получатель не указан".to_string()
+                                    } else {
+                                        shorten(draft.to.trim(), 70)
+                                    };
+                                    let date = format_full_date(draft.updated_at);
+                                    let for_open = draft.clone();
+                                    view! {
+                                        <div class="draft-row">
+                                            <button
+                                                class="draft-open"
+                                                on:click=move |_| ui.open_draft(for_open.clone())
+                                            >
+                                                <strong>{title}</strong>
+                                                <small>"Кому: "{recipient}</small>
+                                                <span class="draft-date">{date}</span>
+                                            </button>
+                                            <Show when=move || id.is_some()>
+                                                <button
+                                                    class="icon-btn danger-hover"
+                                                    title="Удалить черновик"
+                                                    aria-label="Удалить черновик"
+                                                    on:click=move |_| {
+                                                        if let Some(id) = id {
+                                                            spawn_local(async move { ui.delete_draft_id(id).await });
+                                                        }
+                                                    }
+                                                >"🗑"</button>
+                                            </Show>
+                                        </div>
+                                    }
+                                }
+                            />
+                        </div>
+                    }.into_any(),
+                    None => ().into_any(),
+                }}
+            </div>
+        </div>
+    }
+}

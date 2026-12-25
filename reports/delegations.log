@@ -1,0 +1,3 @@
+2026-12-25T19:42:00+05:00 | local-scout | ollama/qwen35-9b-64k:latest | проверить окружение для сборки Windows и Android | ok | 95s
+2026-12-25T19:48:00+05:00 | local-scout | ollama/qwen35-9b-64k:latest | изучить neun_radio: IMAP/TLS, SAF и keyring | ok | 140s
+2026-12-25T19:56:00+05:00 | local-scout | ollama/qwen35-9b-64k:latest | изучить neun_rplay: Tauri 2 Android и сборка | ok | 125s

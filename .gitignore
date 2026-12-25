@@ -14,6 +14,7 @@
 *.db-shm
 *.db-wal
 *.log
+!reports/delegations.log
 compile-errors.txt
 test-output.txt
 /src-tauri/gen/schemas/
@@ -22,7 +23,6 @@ test-output.txt
 .secrets/
 node_modules/
 reports/*.tmp
-/reports/delegations.log
 *.pem
 *.pfx
 *.jks

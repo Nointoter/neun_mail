@@ -25,7 +25,7 @@ web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlE
 
 [workspace]
 members = ["src-tauri"]
-default-members = ["src-tauri"]
+default-members = [".", "src-tauri"]
 resolver = "2"
 
 [profile.dev]

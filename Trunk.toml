@@ -10,7 +10,3 @@ open = false
 
 [watch]
 watch = ["src", "styles.css", "index.html"]
-
-[tools]
-tailwindcss = false
-sass = false
