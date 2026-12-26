@@ -4,10 +4,12 @@ MVP почтового клиента для Windows и Android: **Tauri 2 + Rus
 (CSR/WASM, Trunk)** с локальным кэшем SQLite. Интерфейс русский, адаптивный,
 со светлой и тёмной темами.
 
-**Скачать:** [NEUN Mail 0.1.0 для Windows x64](https://github.com/Nointoter/neun_mail/releases/tag/v0.1.0)
-([заметки о выпуске](docs/releases/v0.1.0.md)). В релизе — установщики NSIS и
-MSI, portable-архив и SHA-256. Установщики не подписаны: SmartScreen может
-показать предупреждение.
+**Скачать:** [NEUN Mail 0.1.0 для Windows x64 и Android](https://github.com/Nointoter/neun_mail/releases/tag/v0.1.0)
+([заметки о выпуске](docs/releases/v0.1.0.md)). Для Windows — установщики NSIS
+и MSI, portable-архив и SHA-256; они не подписаны сертификатом кода, поэтому
+SmartScreen может показать предупреждение. Для Android — подписанный
+универсальный release APK и отдельные контрольные суммы SHA-256
+([подпись и проверка](docs/android-signing.md)).
 
 ## Возможности
 
@@ -31,6 +33,11 @@ MSI, portable-архив и SHA-256. Установщики не подписа�
 - Фоновая проверка «Входящих» по таймеру 1/5/15/30 минут, системные
   уведомления без темы и отправителя, трей Windows и общий экран настроек.
   На Android фон зависит от того, не заморозила ли процесс система.
+- **MCP-мост для Windows** — в исходниках после публикации v0.1.0; в
+  опубликованные бинарники 0.1.0 не входит. Локальный stdio-сервер
+  (`neun-mail.exe --mcp`) даёт чтение кэша и запросы на действия; каждое
+  изменение выполняется только после подтверждения в окне приложения.
+  Подробности — в [`docs/mcp.md`](docs/mcp.md).
 
 ## Стек и структура
 
@@ -38,10 +45,12 @@ MSI, portable-архив и SHA-256. Установщики не подписа�
   (типизированный мост к Tauri-командам через `window.__TAURI__.core.invoke`).
 - `src-tauri/` — Rust-бэкенд: команды, SQLite (`db.rs`), IMAP (`imap.rs`),
   SMTP (`smtp.rs`), синхронизация (`sync.rs`), MIME/санитизация (`mime.rs`),
-  keyring (`secrets.rs`).
+  keyring (`secrets.rs`), трей (`tray.rs`) и Windows-only MCP (`mcp.rs`).
 - `styles.css` — темы и адаптивность без внешних шрифтов и ресурсов.
 - `docs/ARCHITECTURE.md` — потоки данных, хранение, безопасность и границы.
 - `docs/STATUS.md` — актуальные результаты проверок и следующий шаг.
+- `docs/mcp.md` — MCP-мост, инструменты и подтверждения; `docs/android-signing.md`
+  — release-ключ, пересборка и проверка APK.
 
 ## Требования
 
@@ -90,9 +99,18 @@ adb install -r <путь-к-apk>
 APK после сборки обычно находится в
 `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`
 (точный путь зависит от пакета и ABI; его печатает Tauri CLI).
-Для release-сборки APK/AAB нужна настроенная подпись; в репозиторий ключи и
-`keystore.properties` не добавляются. Android-сборка и её фактический статус
-описаны в `docs/STATUS.md`.
+Для подписанной release-сборки (проверено на 0.1.0):
+
+```powershell
+$env:NO_COLOR='true'
+cargo tauri android build --apk --ci
+```
+
+Подписанный APK — `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`.
+Ключ и `keystore.properties` не коммитятся; без них release-сборка намеренно
+падает. Устройство и порядок проверки подписи — в
+[`docs/android-signing.md`](docs/android-signing.md); статус сборки — в
+`docs/STATUS.md`.
 
 ## Горячие клавиши (десктоп)
 
@@ -142,8 +160,11 @@ APK после сборки обычно находится в
   в аккаунт живой smoke подтвердил keyring после перезапуска, первичную
   синхронизацию, self-send с вложением 149 Б, точное сохранение вложения и
   удаление с немедленным обновлением счётчиков. Не проверены переключение
-  HTML/Текст, удаление аккаунта, разрешение внешних изображений и Android
-  release-подпись; см. `docs/STATUS.md`.
+  HTML/Текст, удаление аккаунта и разрешение внешних изображений. Release APK
+  0.1.0 проверен по подписи, package/version и ABI (см.
+  [`docs/android-signing.md`](docs/android-signing.md)), но на устройство не
+  устанавливался: live Android smoke выполнялся на debug-сборке. Подробности —
+  в `docs/STATUS.md`.
 - 25.12.2026 тем же self-send проверены трей, фоновый Rust-опрос, локальные
   уведомления и настройки Windows/Android. На Windows крестик скрывает окно в
   трей, а при выключенном трее завершает процесс; на Android уведомление

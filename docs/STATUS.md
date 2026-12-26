@@ -1,17 +1,18 @@
 # NEUN Mail — статус
 
-Обновлено: 26.12.2026 около 01:05 +05:00 (Asia/Yekaterinburg).
+Обновлено: 26.12.2026 около 17:15 +05:00 (Asia/Yekaterinburg).
 
 ## Публичный релиз v0.1.0 — 26.12.2026
 
 Опубликован первый публичный релиз для Windows x64:
 <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.0>
 (GitHub Release id `497678606`, `published_at` 2026-12-25T20:04:20Z).
-Аннотированный тег `v0.1.0` указывает на `eafcb91` («Prepare 0.1.0 release»);
-код релиза — `cc45e06`, заметки — `docs/releases/v0.1.0.md`.
+Аннотированный тег `v0.1.0` по-прежнему указывает на `eafcb91`
+(«Prepare 0.1.0 release»); Windows-код релиза — `cc45e06`, заметки —
+`docs/releases/v0.1.0.md`. 26.12.2026 в тот же релиз добавлен **подписанный
+Android release APK**; новый тег не создавался, Windows-ассеты не заменялись.
 
-В релиз входят только Windows-сборки; проверенный Android APK — debug без
-release-подписи, поэтому он не опубликован как стабильный релиз.
+### Windows x64 — исходные ассеты, без замен
 
 | Asset | Размер, Б | SHA-256 |
 | --- | ---: | --- |
@@ -20,16 +21,142 @@ release-подписи, поэтому он не опубликован как �
 | `NEUN-Mail_0.1.0_windows-x64-portable.zip` | 5 453 444 | `d59603cdb440c465da65fbc80d957d3bd7ad64d2571e685f58099c7e9b257b21` |
 | `SHA256SUMS.txt` | 302 | `bc77a8f98670cd4db1c7ebbebdcbf83f75dcf951bc0de06cc94a2bb7b087c2e6` |
 
-Перед публикацией release был черновиком; после загрузки все четыре asset
-скачаны обратно через GitHub API, размеры и SHA-256 совпали с локальными.
-После снятия `draft` API подтвердил `draft=false`, `prerelease=false`,
-`latest` указывает на этот релиз. Portable-архив содержит `neun-mail.exe`,
-README, `docs/ARCHITECTURE.md`, `docs/STATUS.md` и заметки релиза. Исходные
-бинарники установщиков — из финальной сборки 25.12.2026 23:15; они не
-пересобирались и не подписывались сертификатом кода. Windows-приложение и
-Android-приложение после публикации не изменялись.
+Исходные Windows-бинарники — из сборки 25.12.2026 23:15; они не
+пересобирались и не подписывались сертификатом кода. Portable-архив содержит
+`neun-mail.exe`, README, `docs/ARCHITECTURE.md`, `docs/STATUS.md` и заметки
+релиза. В день публикации все четыре asset были скачаны обратно и сверены.
+26.12.2026 перед/после Android-загрузки проверены неизменные `id`, размер,
+SHA-256 digest, дата обновления и `state=uploaded` всех четырёх Windows-ассетов.
 
-## Кратко: трей, фон, уведомления и настройки
+### Android — добавлен в релиз 26.12.2026
+
+| Asset | Размер, Б | SHA-256 |
+| --- | ---: | --- |
+| `NEUN-Mail_0.1.0_android-universal.apk` | 48 789 437 | `175cc4e3ab18f17392d1b57650b18f018b4734f2da360362afa02eebafbddf76` |
+| `SHA256SUMS-android.txt` | 105 | `50e0d18a6b860dabaee284ced7ce6fe407b2baacf9f1e3c784c7393c63ea591d` |
+
+`SHA256SUMS.txt` не менялся и относится только к Windows-файлам; для Android
+опубликован отдельный `SHA256SUMS-android.txt`. Оба Android-файла скачаны
+обратно через GitHub API и анонимно по публичному URL, размер и SHA-256
+совпали. Тело релиза и заголовок обновлены на Windows + Android, `draft=false`,
+`prerelease=false`, `latest` указывает на релиз. Windows-ассеты остались
+побайтно прежними (сверены `id`, размер, digest, дата).
+
+GitHub asset id: APK — `946275209`, `SHA256SUMS-android.txt` — `946278414`;
+оба `state=uploaded`, `digest` совпал. Публичные ссылки:
+<https://github.com/Nointoter/neun_mail/releases/download/v0.1.0/NEUN-Mail_0.1.0_android-universal.apk>
+и <https://github.com/Nointoter/neun_mail/releases/download/v0.1.0/SHA256SUMS-android.txt>.
+Заголовок релиза — «NEUN Mail 0.1.0 — Windows и Android».
+
+APK подписан release-ключом NEUN Mail (не debug), package `ru.neun.mail`,
+versionName `0.1.0`, versionCode `1000`, minSdk 24, targetSdk 37,
+debuggable=false, ABI: arm64-v8a, armeabi-v7a, x86, x86_64.
+Release APK не устанавливался на устройство: на realme RMX3472 остаётся
+debug-сборка с другим подписантом, а её удаление стёрло бы данные
+пользователя. Детали — ниже.
+
+## MCP (Windows, исходники после v0.1.0)
+
+В `main` после публикации Windows-ассетов добавлен Windows-only MCP-мост:
+`neun-mail.exe --mcp` (stdio JSON-RPC) → local named pipe уже запущенного
+приложения. **В опубликованные Windows-бинарники 0.1.0 и в Android MCP не
+входит**: для него нужна сборка из текущих исходников. Описание —
+`docs/mcp.md`.
+
+- 12 инструментов: 6 только чтение (`mail_list_accounts`,
+  `mail_list_folders`, `mail_list_messages`, `mail_get_message`,
+  `mail_list_drafts`, `mail_get_approval_status`) и 6 с подтверждением
+  (`mail_set_flags`, `mail_move_message`, `mail_delete_message`,
+  `mail_save_draft`, `mail_delete_draft`, `mail_send_message`).
+- Новые Tauri-команды `mcp_pending_approvals` и `mcp_decide_approval`; всего
+  в реестре **26 команд**. Модалка подтверждения показывает очередь, поля и
+  предупреждения; `Esc`, клик мимо и крестик её не закрывают, пока в очереди
+  есть запросы. Горячие клавиши в это время отключены. Подтверждает или
+  отклоняет только пользователь кнопкой в окне.
+- Изменяющий вызов сразу возвращает `pending`; до «Подтвердить» операция не
+  выполняется. TTL ожидания 300 с, готового статуса 900 с; повторное решение
+  не запускает операцию заново. Отправка — только из существующего черновика;
+  MCP не добавляет вложения, не исполняет HTML и не читает двоичные вложения;
+  текст письма обрезается до 50 000 символов.
+- Токен создаётся заново при каждом старте приложения и лежит в
+  `%LOCALAPPDATA%\ru.neun.mail\mcp-bridge.json`; в обычной сборке не логируется
+  и не попадает в git. Сетевого порта нет. `NEUN_MAIL_MCP_BRIDGE` — только
+  тестовый override пути discovery для изолированного стенда.
+- Изменены `src-tauri/src/mcp.rs` (новый), `commands.rs`, `lib.rs`, `main.rs`,
+  `db.rs`, `tray.rs`, `Cargo.toml`, `src/api.rs`, `src/app.rs`, `styles.css`.
+
+### MCP: изолированная E2E-проверка
+
+Стенд: debug-сборка с отдельным identifier `ru.neun.mail.mcptest`, отдельными
+каталогами данных, синтетическими адресами `…@example.invalid`, серверы
+`127.0.0.1`, без пароля и без реальной сети; `backgroundSync=false`, трей
+выключен. В синтетической БД 1 аккаунт, 5 папок, 5 писем и 1 seed-черновик.
+Тестовый GUI остановлен после прогона. Реальная почта и её данные не
+затрагивались.
+
+- `cargo test -p neun-mail --quiet` — **41 passed, 0 failed** (включая
+  новые unit-тесты MCP: флаги readOnly, approval только терминальные
+  состояния, отклонение не возвращает операцию, повторный id, payload
+  событий). `cargo check`, `trunk build`, `trunk build --release`,
+  `cargo tauri build --no-bundle` — успешно.
+- Протокол: initialize `2025-06-18`, ping, `tools/list` = 12/6 read-only,
+  fallback protocol, неизвестный метод/неизвестные аргументы/limit 0 —
+  корректные JSON-RPC/tool errors; notifications без ответа.
+- Чтение: аккаунт 1, папки и счётчики, поиск `invoice` = 2, unread = 2,
+  starred = 1, пагинация INBOX limit=1 offset=1 → id3; тело id1 точно,
+  `untrustedEmailContent=true`, `bodyTruncated=false`; отсутствующая папка/
+  письмо — ошибки; список черновиков.
+- Модалка: `mail_save_draft` (новый синтетический черновик) → `pending`;
+  CDP: модалка с полями, фокус на «Отклонить», `Esc` не закрывает; клик
+  «Подтвердить» → `completed`, черновик id2 создан, toast, UI обновлён;
+  затем `mail_delete_draft` id2 подтверждён → `completed`, черновик удалён.
+- Очередь из 6 опасных запросов (`set_flags`, `move`, `delete` в Trash,
+  `delete` уже из Trash, `send` черновика, `delete_draft`) показала 6
+  ожидающих; все шесть отклонены через UI по одному. Все статусы `rejected`;
+  SQLite после: message1 всё ещё INBOX/unread/unstarred, message2 — Archive,
+  message4 — Trash, draft2 существует, писем 5. Реальная отправка/перемещение/
+  удаление/флаги не выполнялись.
+- Безопасность: неверный токен → `{"ok":false}`; после перезапуска GUI
+  discovery-файл изменился (новый токен); без запущенного GUI `--mcp`
+  завершился exit 1 с понятным сообщением (без утечки токена).
+- Уборка: тестовый процесс остановлен; временные данные синтетического
+  identifier удалены. `target/` и тестовые скрипты игнорируются git.
+
+## Нативный release APK: сборка и проверка (26.12.2026)
+
+- `cargo tauri android build --apk --ci` — exit 0, лог
+  `target/android-release-build-final.log` (финальный код после всех правок;
+  `NO_COLOR=true`). Сборка 17:09:55, APK:
+  `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`
+  → скопирован в `releases/v0.1.0/NEUN-Mail_0.1.0_android-universal.apk`
+  (48 789 437 Б, SHA-256 `175cc4e3…afbddf76`).
+- Release-подпись в `build.gradle.kts` читает игнорируемый
+  `src-tauri/gen/android/keystore.properties` (`storeFile`, `keyAlias`,
+  `password`); без него release-задача намеренно падает, fallback на debug
+  отсутствует. Ключ: `releases/android-signing/neun-mail-release.p12`
+  (RSA 4096, alias `neun-mail-release`, срок до 2054). Пароль не выводился.
+- `apksigner` 36.0.0: `Verifies`, APK Signature Scheme v2 = true, v1/v3/v4 =
+  false, один signer; SHA-256 сертификата
+  `ae94e4b021e8a3be6641219434fbf405f59b57fc88792e96de2c2fccfb40e0a6` совпал
+  с `keytool -list -v` (CN=NEUN Mail, O=NEUN, C=RU; SHA384withRSA).
+- `aapt2 dump badging`: `ru.neun.mail`, versionCode 1000, versionName 0.1.0,
+  minSdk 24, targetSdk 37, compileSdk 37, ABI arm64-v8a / armeabi-v7a / x86 /
+  x86_64; `aapt2 dump xmltree`: `debuggable` отсутствует; `zipalign -c -v 4`
+  — `Verification successful`.
+- `adb devices`: realme `fae628fb` online; `dumpsys package ru.neun.mail`
+  показывает установленную debug-сборку (`DEBUGGABLE`, versionCode 1000).
+  Release APK поверх неё не ставился: подписанты разные, установка потребовала
+  бы удаления приложения и потери данных; release live smoke на устройстве не
+  выполнялся. Release-подпись и метаданные проверены автономно.
+- Ключ и `keystore.properties` в git/релиз не входят. **Пользователю нужно
+  хранить `.p12` и пароль вместе в резервной копии** — иначе обновления
+  `ru.neun.mail` с той же подписью невозможны; см. `docs/android-signing.md`.
+
+## История до 26.12.2026: трей, фон, уведомления и настройки
+
+> Раздел сохранён как история предыдущего этапа (25–26.12.2026, до
+> Android release и MCP). Тогда на realme был установлен debug APK; актуальное
+> состояние — в разделах выше.
 
 Рабочий MVP: Tauri 2 + Rust + Leptos 0.8 CSR/WASM + SQLite. На Windows
 установлена финальная release-сборка 0.1.0 с треем, фоновым автоопросом,
@@ -440,3 +567,15 @@ MessageDialogButtons::OkCancel).show(callback)` и ждёт ответа чер�
 `note:mail_client_handoff_20261225` и `note:mail_client_result_20261225`.
 Журнал делегаций — `reports/delegations.log` (метки времени ранних делегаций
 приблизительные, восстановлены при checkpoint).
+
+26.12.2026 после Android release и MCP повторно выполнен
+`python scripts/projects.py show mail_client` из `E:\neun\neun_control`:
+соединение с локальным control-plane endpoint отклонено (`WinError 10061`).
+Поэтому handoff/result-заметки в БД **в этом раунде не обновлялись**; их
+содержимое относится к предыдущему этапу. Актуальная запись — этот файл,
+`AGENTS.md`, `docs/releases/v0.1.0.md`, `docs/mcp.md`,
+`docs/android-signing.md` и git `main`. Следующий шаг при доступном control
+plane: обновить `note:mail_client_handoff_20261225` и
+`note:mail_client_result_20261225` итогом Android release + MCP и ссылкой на
+этот файл. MCP не входит в опубликованные бинарники 0.1.0; release APK не
+устанавливался на устройство (сохранены данные debug-сборки).

@@ -3,6 +3,8 @@ mod commands;
 mod db;
 mod error;
 mod imap;
+#[cfg(target_os = "windows")]
+mod mcp;
 mod mime;
 mod models;
 mod secrets;
@@ -36,6 +38,9 @@ pub fn run() {
                 tray::create(app)?;
                 let settings = commands::load_general_settings(&app.state::<AppState>());
                 tray::apply_settings(app.handle(), &settings);
+                if let Err(error) = mcp::start(app.handle().clone()) {
+                    eprintln!("[mcp] failed to start local bridge: {error}");
+                }
             }
             background::start(app.handle().clone());
             Ok(())
@@ -82,6 +87,8 @@ pub fn run() {
             commands::save_draft,
             commands::delete_draft,
             commands::send_mail,
+            commands::mcp_pending_approvals,
+            commands::mcp_decide_approval,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run NEUN Mail");
@@ -89,3 +96,8 @@ pub fn run() {
 
 #[cfg(target_os = "windows")]
 mod tray;
+
+#[cfg(target_os = "windows")]
+pub fn run_mcp_stdio() -> i32 {
+    mcp::run_stdio()
+}

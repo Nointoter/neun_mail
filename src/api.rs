@@ -16,6 +16,12 @@ export function neun_mail_invoke(cmd, args) {
 export function neun_mail_listen_background(handler) {
   return window.__TAURI__.event.listen("mail-background-sync", (event) => handler(event.payload));
 }
+export function neun_mail_listen_mcp(handler) {
+  return Promise.all([
+    window.__TAURI__.event.listen("mcp-approval-request", (event) => handler({ type: "request", request: event.payload })),
+    window.__TAURI__.event.listen("mcp-approval-resolved", (event) => handler({ type: "resolved", approvalId: event.payload.id }))
+  ]);
+}
 "#)]
 extern "C" {
     #[wasm_bindgen(js_name = neun_mail_tauri_available)]
@@ -24,6 +30,10 @@ extern "C" {
     fn invoke_command(command: &str, args: JsValue) -> Result<js_sys::Promise, JsValue>;
     #[wasm_bindgen(js_name = neun_mail_listen_background, catch)]
     fn listen_background_command(
+        handler: &Closure<dyn FnMut(JsValue)>,
+    ) -> Result<js_sys::Promise, JsValue>;
+    #[wasm_bindgen(js_name = neun_mail_listen_mcp, catch)]
+    fn listen_mcp_command(
         handler: &Closure<dyn FnMut(JsValue)>,
     ) -> Result<js_sys::Promise, JsValue>;
 }
@@ -405,4 +415,70 @@ pub async fn delete_draft(id: i64) -> Result<(), String> {
 }
 pub async fn send_mail(request: &SendRequest) -> Result<SendResult, String> {
     command!("send_mail", { "request": request }).await
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalField {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalView {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub summary: String,
+    pub fields: Vec<ApprovalField>,
+    pub warning: Option<String>,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalStatus {
+    pub approval_id: String,
+    pub kind: String,
+    pub title: String,
+    pub status: String,
+    pub message: String,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum McpApprovalEvent {
+    Request { request: ApprovalView },
+    Resolved {
+        #[serde(rename = "approvalId")]
+        approval_id: String,
+    },
+}
+
+pub async fn mcp_pending_approvals() -> Result<Vec<ApprovalView>, String> {
+    command!("mcp_pending_approvals", {}).await
+}
+
+pub async fn mcp_decide_approval(id: &str, approve: bool) -> Result<ApprovalStatus, String> {
+    command!("mcp_decide_approval", { "id": id, "approve": approve }).await
+}
+
+pub async fn listen_mcp_approvals(
+    handler: impl Fn(McpApprovalEvent) + 'static,
+) -> Result<(), String> {
+    if !tauri_available() {
+        return Ok(());
+    }
+    let callback = Closure::<dyn FnMut(JsValue)>::new(move |value: JsValue| {
+        if let Ok(event) = serde_wasm_bindgen::from_value::<McpApprovalEvent>(value) {
+            handler(event);
+        }
+    });
+    let promise = listen_mcp_command(&callback).map_err(js_error)?;
+    callback.forget();
+    JsFuture::from(promise).await.map_err(js_error)?;
+    Ok(())
 }

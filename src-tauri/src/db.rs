@@ -527,6 +527,67 @@ impl Db {
         Ok((rows, total as u32))
     }
 
+    /// MCP search across cached summaries. All filters are applied before
+    /// pagination, including Unicode lowercase matching for Cyrillic text.
+    pub fn search_messages(
+        &self,
+        account_id: Option<i64>,
+        folder: Option<&str>,
+        query: Option<&str>,
+        unread_only: bool,
+        starred_only: bool,
+        offset: u32,
+        limit: u32,
+    ) -> AppResult<(Vec<MessageSummary>, u32)> {
+        let conn = self.lock()?;
+        let mut sql = format!("SELECT {MESSAGE_SUMMARY_COLS} FROM messages");
+        let mut values: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(account_id) = account_id {
+            sql.push_str(" WHERE account_id=?");
+            values.push(account_id.into());
+        }
+        sql.push_str(" ORDER BY date_ts DESC, id DESC");
+        let mut stmt = conn.prepare(&sql)?;
+        let mapped = stmt.query_map(rusqlite::params_from_iter(values), |row| {
+            Ok((row_to_summary(row)?, row.get::<_, String>(14)?))
+        })?;
+        let all = mapped.collect::<Result<Vec<_>, _>>()?;
+        let needle = query.map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
+        let matched: Vec<MessageSummary> = all
+            .into_iter()
+            .filter(|(message, to_json)| {
+                if let Some(folder) = folder {
+                    if message.folder != folder {
+                        return false;
+                    }
+                }
+                if unread_only && message.is_read {
+                    return false;
+                }
+                if starred_only && !message.is_starred {
+                    return false;
+                }
+                if let Some(needle) = &needle {
+                    message.sender_name.to_lowercase().contains(needle)
+                        || message.sender_email.to_lowercase().contains(needle)
+                        || message.subject.to_lowercase().contains(needle)
+                        || message.preview.to_lowercase().contains(needle)
+                        || to_json.to_lowercase().contains(needle)
+                } else {
+                    true
+                }
+            })
+            .map(|(message, _)| message)
+            .collect();
+        let total = matched.len() as u32;
+        let rows = matched
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .collect();
+        Ok((rows, total))
+    }
+
     pub fn get_message_detail(&self, id: i64, allow_remote_images: bool) -> AppResult<MessageDetail> {
         let conn = self.lock()?;
         let row = conn
@@ -715,6 +776,33 @@ impl Db {
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn get_draft(&self, id: i64) -> AppResult<ComposeDraft> {
+        let conn = self.lock()?;
+        let draft = conn
+            .query_row(
+                "SELECT id,account_id,to_addr,cc_addr,bcc_addr,subject,text_body,in_reply_to,references_header,attachments_json,updated_at FROM drafts WHERE id=?1",
+                params![id],
+                |row| {
+                    let attachments_json: String = row.get(9)?;
+                    Ok(ComposeDraft {
+                        id: row.get(0)?,
+                        account_id: row.get(1)?,
+                        to: row.get(2)?,
+                        cc: row.get(3)?,
+                        bcc: row.get(4)?,
+                        subject: row.get(5)?,
+                        text_body: row.get(6)?,
+                        in_reply_to: row.get(7)?,
+                        references: row.get(8)?,
+                        attachments: serde_json::from_str(&attachments_json).unwrap_or_default(),
+                        updated_at: row.get(10)?,
+                    })
+                },
+            )
+            .optional()?;
+        draft.ok_or_else(|| AppError::msg("Черновик не найден."))
     }
 
     pub fn delete_draft(&self, id: i64) -> AppResult<()> {
@@ -971,6 +1059,47 @@ mod tests {
         assert_eq!(drafts[0].subject, "Обновлён");
         db.delete_draft(did).unwrap();
         assert!(db.list_drafts(id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn mcp_search_filters_before_pagination_and_gets_one_draft() {
+        let db = Db::open_in_memory().unwrap();
+        let id = insert_account(&db);
+        db.replace_folders(id, &[folder("INBOX", "inbox"), folder("Sent", "sent")]).unwrap();
+        db.prepare_folder_sync(id, "INBOX", &FolderStatus { uidvalidity: 5, exists: 2 }).unwrap();
+        db.prepare_folder_sync(id, "Sent", &FolderStatus { uidvalidity: 6, exists: 1 }).unwrap();
+        let first = db.store_parsed_message(id, "INBOX", 1, 5, &[], &parsed("Первый", "тело"), 100).unwrap();
+        db.store_parsed_message(id, "INBOX", 2, 5, &[], &parsed("Второй", "тело"), 200).unwrap();
+        db.store_parsed_message(id, "Sent", 3, 6, &[], &parsed("Отправленный", "тело"), 300).unwrap();
+        db.set_flag_local(first, Some(true), Some(true)).unwrap();
+
+        let (rows, total) = db.search_messages(Some(id), None, Some("ТЕЛО"), false, false, 0, 2).unwrap();
+        assert_eq!((rows.len(), total), (2, 3));
+        assert_eq!(rows[0].subject, "Отправленный");
+        let (rows, total) = db.search_messages(Some(id), None, Some("ТЕЛО"), false, false, 2, 2).unwrap();
+        assert_eq!((rows.len(), total), (1, 3));
+        let (rows, total) = db.search_messages(Some(id), Some("INBOX"), Some("второй"), false, false, 0, 50).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(rows[0].subject, "Второй");
+        let (_, total) = db.search_messages(Some(id), Some("INBOX"), None, true, false, 0, 50).unwrap();
+        assert_eq!(total, 1);
+        let (_, total) = db.search_messages(Some(id), None, None, false, true, 0, 50).unwrap();
+        assert_eq!(total, 1);
+        let (_, total) = db.search_messages(Some(id), Some("Sent"), None, false, false, 0, 50).unwrap();
+        assert_eq!(total, 1);
+
+        let draft = ComposeDraft {
+            account_id: id,
+            subject: "Черновик".into(),
+            attachments: vec![DraftAttachment { name: "a.txt".into(), size: 3, path: Some("a.txt".into()), attachment_id: None }],
+            ..Default::default()
+        };
+        let did = db.save_draft(&draft, 500).unwrap();
+        let loaded = db.get_draft(did).unwrap();
+        assert_eq!(loaded.id, Some(did));
+        assert_eq!(loaded.subject, "Черновик");
+        assert_eq!(loaded.attachments[0].name, "a.txt");
+        assert!(db.get_draft(did + 100).is_err());
     }
 
     #[test]

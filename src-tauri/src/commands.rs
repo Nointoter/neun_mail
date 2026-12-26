@@ -30,6 +30,8 @@ pub struct AppState {
     pub background_running: std::sync::atomic::AtomicBool,
     pub quitting: std::sync::atomic::AtomicBool,
     pub settings_changed: tokio::sync::Notify,
+    #[cfg(target_os = "windows")]
+    pub mcp: crate::mcp::McpState,
 }
 
 impl AppState {
@@ -40,6 +42,8 @@ impl AppState {
             background_running: std::sync::atomic::AtomicBool::new(false),
             quitting: std::sync::atomic::AtomicBool::new(false),
             settings_changed: tokio::sync::Notify::new(),
+            #[cfg(target_os = "windows")]
+            mcp: crate::mcp::McpState::new(),
         }
     }
 
@@ -52,7 +56,37 @@ impl AppState {
     }
 }
 
-type CmdResult<T> = Result<T, String>;
+pub type CmdResult<T> = Result<T, String>;
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub fn mcp_pending_approvals(state: State<'_, AppState>) -> Vec<crate::mcp::ApprovalView> {
+    crate::mcp::mcp_pending_approvals(state)
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub async fn mcp_decide_approval(
+    id: String,
+    approve: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<crate::mcp::ApprovalStatus> {
+    crate::mcp::mcp_decide_approval(id, approve, app, state).await
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+pub fn mcp_pending_approvals() -> Vec<serde_json::Value> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+pub fn mcp_decide_approval(id: String, approve: bool) -> CmdResult<serde_json::Value> {
+    let _ = (id, approve);
+    Err("MCP доступен только в Windows-версии NEUN Mail.".into())
+}
 
 fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
@@ -390,6 +424,15 @@ pub async fn set_flags(
     starred: Option<bool>,
     state: State<'_, AppState>,
 ) -> CmdResult<ActionOutcome> {
+    execute_set_flags(state.inner(), id, read, starred).await
+}
+
+pub async fn execute_set_flags(
+    state: &AppState,
+    id: i64,
+    read: Option<bool>,
+    starred: Option<bool>,
+) -> CmdResult<ActionOutcome> {
     let before = state.db.get_message_detail(id, false).map_err(err)?.message;
     let account = state.db.get_account(before.account_id).map_err(err)?;
     let password = secrets::load_password_async(account.id).await.map_err(err)?;
@@ -434,6 +477,14 @@ pub async fn move_message(
     target_folder: String,
     state: State<'_, AppState>,
 ) -> CmdResult<ActionOutcome> {
+    execute_move_message(state.inner(), id, target_folder).await
+}
+
+pub async fn execute_move_message(
+    state: &AppState,
+    id: i64,
+    target_folder: String,
+) -> CmdResult<ActionOutcome> {
     let before = state.db.get_message_detail(id, false).map_err(err)?;
     if before.message.folder == target_folder {
         return Ok(ActionOutcome { ok: true, pending: false, message: "Письмо уже в этой папке.".into() });
@@ -453,6 +504,10 @@ pub async fn move_message(
 
 #[tauri::command]
 pub async fn delete_message(id: i64, state: State<'_, AppState>) -> CmdResult<ActionOutcome> {
+    execute_delete_message(state.inner(), id).await
+}
+
+pub async fn execute_delete_message(state: &AppState, id: i64) -> CmdResult<ActionOutcome> {
     let before = state.db.get_message_detail(id, false).map_err(err)?;
     let account_id = before.message.account_id;
     let folders = state.db.list_folders(account_id).map_err(err)?;
@@ -769,7 +824,11 @@ pub fn list_drafts(account_id: i64, state: State<'_, AppState>) -> CmdResult<Vec
 }
 
 #[tauri::command]
-pub fn save_draft(mut draft: ComposeDraft, state: State<'_, AppState>) -> CmdResult<ComposeDraft> {
+pub fn save_draft(draft: ComposeDraft, state: State<'_, AppState>) -> CmdResult<ComposeDraft> {
+    execute_save_draft(state.inner(), draft)
+}
+
+pub fn execute_save_draft(state: &AppState, mut draft: ComposeDraft) -> CmdResult<ComposeDraft> {
     state.db.get_account(draft.account_id).map_err(err)?;
     let now = chrono::Utc::now().timestamp();
     let id = state.db.save_draft(&draft, now).map_err(err)?;
@@ -780,6 +839,10 @@ pub fn save_draft(mut draft: ComposeDraft, state: State<'_, AppState>) -> CmdRes
 
 #[tauri::command]
 pub fn delete_draft(id: i64, state: State<'_, AppState>) -> CmdResult<()> {
+    execute_delete_draft(state.inner(), id)
+}
+
+pub fn execute_delete_draft(state: &AppState, id: i64) -> CmdResult<()> {
     state.db.delete_draft(id).map_err(err)
 }
 
@@ -789,7 +852,15 @@ pub async fn send_mail(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> CmdResult<SendResult> {
-    send_mail_inner(request, &state, &app).await.map_err(err)
+    execute_send_mail(request, state.inner(), &app).await
+}
+
+pub async fn execute_send_mail(
+    request: SendRequest,
+    state: &AppState,
+    app: &AppHandle,
+) -> CmdResult<SendResult> {
+    send_mail_inner(request, state, app).await.map_err(err)
 }
 
 async fn send_mail_inner(request: SendRequest, state: &AppState, app: &AppHandle) -> AppResult<SendResult> {

@@ -4,6 +4,7 @@ use crate::api::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
 const PAGE: u32 = 40;
@@ -30,6 +31,23 @@ fn target_checked(event: &web_sys::Event) -> bool {
 
 async fn confirm(message: &str) -> bool {
     api::confirm_action(message).await.unwrap_or(false)
+}
+
+/// Approval dialogs must own keyboard focus: a focused control behind the
+/// overlay must not be activated with Enter while the user reads the request.
+fn focus_mcp_reject_button() {
+    let Some(window) = web_sys::window() else { return };
+    let window_for_focus = window.clone();
+    let callback = Closure::once_into_js(move || {
+        if let Some(element) = window_for_focus
+            .document()
+            .and_then(|document| document.get_element_by_id("mcp-approval-reject"))
+            .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = element.focus();
+        }
+    });
+    let _ = window.request_animation_frame(callback.unchecked_ref::<js_sys::Function>());
 }
 
 fn load_theme() -> String {
@@ -379,6 +397,8 @@ struct Ui {
     settings: RwSignal<Option<api::SettingsSnapshot>>,
     settings_draft: RwSignal<Option<GeneralSettings>>,
     settings_saving: RwSignal<bool>,
+    mcp_approvals: RwSignal<Vec<api::ApprovalView>>,
+    mcp_deciding: RwSignal<Option<String>>,
 }
 
 impl Ui {
@@ -419,6 +439,8 @@ impl Ui {
             settings: RwSignal::new(None),
             settings_draft: RwSignal::new(None),
             settings_saving: RwSignal::new(false),
+            mcp_approvals: RwSignal::new(Vec::new()),
+            mcp_deciding: RwSignal::new(None),
         }
     }
 
@@ -1227,6 +1249,150 @@ impl Ui {
         }
     }
 
+    fn merge_mcp_approvals(self, incoming: Vec<api::ApprovalView>) {
+        let mut current = self.mcp_approvals.get_untracked();
+        for view in incoming {
+            if let Some(existing) = current.iter_mut().find(|item| item.id == view.id) {
+                *existing = view;
+            } else {
+                current.push(view);
+            }
+        }
+        current.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let has_pending = !current.is_empty();
+        self.mcp_approvals.set(current);
+        if has_pending {
+            focus_mcp_reject_button();
+        }
+    }
+
+    fn remove_mcp_approval(self, id: &str) {
+        self.mcp_approvals
+            .update(|items| items.retain(|item| item.id != id));
+        if self.mcp_approvals.with(|items| !items.is_empty()) {
+            focus_mcp_reject_button();
+        }
+    }
+
+    fn apply_mcp_event(self, event: api::McpApprovalEvent) {
+        match event {
+            api::McpApprovalEvent::Request { request } => {
+                self.merge_mcp_approvals(vec![request]);
+            }
+            api::McpApprovalEvent::Resolved { approval_id } => {
+                self.remove_mcp_approval(&approval_id);
+            }
+        }
+    }
+
+    async fn decide_mcp_approval(self, id: String, approve: bool) {
+        if self.mcp_deciding.get().is_some() {
+            return;
+        }
+        if !self
+            .mcp_approvals
+            .with(|items| items.iter().any(|item| item.id == id))
+        {
+            return;
+        }
+        self.mcp_deciding.set(Some(id.clone()));
+        let result = api::mcp_decide_approval(&id, approve).await;
+        self.mcp_deciding.set(None);
+        match result {
+            Ok(status) => {
+                self.remove_mcp_approval(&id);
+                let message = status.message.clone();
+                let error = status.error.clone();
+                match status.status.as_str() {
+                    "completed" => {
+                        self.toast.set(Some(message));
+                        self.reload_after_mcp(&status.kind).await;
+                    }
+                    "failed" => {
+                        self.error.set(Some(format!(
+                            "MCP: действие «{}» не выполнено: {}",
+                            status.title,
+                            error.unwrap_or_else(|| message.clone())
+                        )));
+                        self.toast.set(Some(message));
+                    }
+                    "rejected" | "expired" => {
+                        self.toast.set(Some(message));
+                    }
+                    _ => {}
+                }
+            }
+            Err(error) => {
+                self.error
+                    .set(Some(format!("MCP: не удалось получить решение: {error}")));
+                if let Ok(items) = api::mcp_pending_approvals().await {
+                    self.merge_mcp_approvals(items);
+                }
+            }
+        }
+    }
+
+    async fn reload_after_mcp(self, kind: &str) {
+        let Some(account_id) = self.selected_account.get() else { return };
+        if let Ok(folders) = api::list_folders(account_id).await {
+            self.folders.set(folders);
+        }
+        if let Some(detail) = self.selected_message.get() {
+            let id = detail.message.id;
+            match api::get_message(id, false).await {
+                Ok(updated) => {
+                    let still_selected = self
+                        .selected_message
+                        .with(|current| current.as_ref().is_some_and(|item| item.message.id == id));
+                    if still_selected {
+                        self.selected_message.set(Some(updated));
+                    }
+                }
+                Err(_) => {
+                    let still_selected = self
+                        .selected_message
+                        .with(|current| current.as_ref().is_some_and(|item| item.message.id == id));
+                    if still_selected {
+                        self.selected_message.set(None);
+                        self.view.set("list");
+                    }
+                }
+            }
+        }
+        if self.selected_folder.get().is_some() {
+            self.load_messages_n(PAGE).await;
+        }
+        if self.drafts.get().is_some() {
+            if let Ok(list) = api::list_drafts(account_id).await {
+                self.drafts.set(Some(list));
+            }
+        }
+        if matches!(kind, "send_mail" | "delete_draft") {
+            if let Some(compose_id) = self
+                .compose
+                .with(|draft| draft.as_ref().and_then(|draft| draft.id))
+            {
+                if let Ok(list) = api::list_drafts(account_id).await {
+                    if !list.iter().any(|draft| draft.id == Some(compose_id)) {
+                        self.compose.update(|draft| {
+                            if let Some(draft) = draft {
+                                draft.id = None;
+                            }
+                        });
+                        self.compose_info.set(Some(
+                            "Черновик был отправлен или удалён. Текст остался в редакторе как новая заготовка."
+                                .into(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     fn toggle_theme(self) {
         let next = if self.theme.get() == "dark" { "light" } else { "dark" };
         self.theme.set(next.to_string());
@@ -1246,11 +1412,37 @@ pub fn App() -> impl IntoView {
         })
         .await;
     });
+    spawn_local(async move {
+        let event_ui = ui;
+        if let Err(error) = api::listen_mcp_approvals(move |event| {
+            event_ui.apply_mcp_event(event);
+        })
+        .await
+        {
+            ui.error
+                .set(Some(format!("Не удалось подключить подтверждения MCP: {error}")));
+        }
+        match api::mcp_pending_approvals().await {
+            Ok(items) => ui.merge_mcp_approvals(items),
+            Err(error) => ui
+                .error
+                .set(Some(format!("Не удалось загрузить подтверждения MCP: {error}"))),
+        }
+    });
 
     // Desktop shortcuts. Plain letters are ignored while an input is focused or
     // an overlay is open; Escape only dismisses the top-most layer.
     let hotkeys = window_event_listener(leptos::ev::keydown, move |event| {
         let key = event.key();
+        // A pending MCP mutation is a blocking security decision. Escape must
+        // not dismiss it (only the Отклонить/Подтвердить buttons decide), and
+        // no shortcut may act on the mailbox underneath.
+        if ui.mcp_approvals.with(|items| !items.is_empty()) {
+            if key == "Escape" {
+                event.prevent_default();
+            }
+            return;
+        }
         if ui.compose.get().is_some()
             || ui.account_form.get().is_some()
             || ui.settings_draft.get().is_some()
@@ -1396,6 +1588,9 @@ pub fn App() -> impl IntoView {
             </Show>
             <Show when=move || ui.drafts.get().is_some()>
                 <DraftsOverlay ui />
+            </Show>
+            <Show when=move || ui.mcp_approvals.with(|items| !items.is_empty())>
+                <McpApprovalModal ui />
             </Show>
             {move || match ui.toast.get() {
                 Some(message) => view! {
@@ -2737,6 +2932,107 @@ fn DraftsOverlay(ui: Ui) -> impl IntoView {
                     None => ().into_any(),
                 }}
             </div>
+        </div>
+    }
+}
+
+// ───────────────────────────── MCP approvals ─────────────────────────────
+
+#[component]
+fn McpApprovalModal(ui: Ui) -> impl IntoView {
+    view! {
+        <div class="overlay modal-overlay approval-overlay">
+            {move || {
+                let Some(view_data) = ui.mcp_approvals.with(|items| items.first().cloned()) else {
+                    return ().into_any();
+                };
+                let reject_id = view_data.id.clone();
+                let approve_id = view_data.id.clone();
+                let busy = ui.mcp_deciding.get().is_some();
+                let pending_count = ui.mcp_approvals.with(|items| items.len());
+                let title = view_data.title.clone();
+                let summary = view_data.summary.clone();
+                let warning = view_data.warning.clone();
+                let fields = view_data
+                    .fields
+                    .into_iter()
+                    .enumerate()
+                    .collect::<Vec<_>>();
+                view! {
+                    <div
+                        class="modal-card approval-card"
+                        role="alertdialog"
+                        aria-modal="true"
+                        aria-labelledby="mcp-approval-title"
+                        aria-describedby="mcp-approval-summary"
+                    >
+                        <div class="modal-head">
+                            <div>
+                                <div class="approval-kicker">"NEUN Mail · внешний запрос по MCP"</div>
+                                <h2 id="mcp-approval-title">{title}</h2>
+                                <p id="mcp-approval-summary" class="modal-sub">{summary}</p>
+                            </div>
+                        </div>
+                        {if pending_count > 1 {
+                            view! {
+                                <p class="approval-queue">
+                                    {format!("Ожидает решений: {pending_count}. Сейчас показан первый запрос.")}
+                                </p>
+                            }.into_any()
+                        } else {
+                            ().into_any()
+                        }}
+                        {match warning {
+                            Some(text) => view! {
+                                <div class="approval-warning" role="alert">{text}</div>
+                            }.into_any(),
+                            None => ().into_any(),
+                        }}
+                        <div class="approval-fields" aria-label="Содержимое запроса">
+                            <For
+                                each=move || fields.clone()
+                                key=|(index, _)| *index
+                                children=move |(_, item)| view! {
+                                    <div class="approval-field">
+                                        <span class="approval-field-label">{item.label}</span>
+                                        <span class="approval-field-value">{item.value}</span>
+                                    </div>
+                                }
+                            />
+                        </div>
+                        <div class="modal-foot approval-foot">
+                            <p class="form-hint">
+                                "Действие выполняется только после «Подтвердить». Закрыть запрос без решения нельзя; без ответа он истечёт."
+                            </p>
+                            <div class="foot-right">
+                                <button
+                                    id="mcp-approval-reject"
+                                    type="button"
+                                    class="btn ghost"
+                                    disabled=move || busy
+                                    on:click=move |_| {
+                                        let id = reject_id.clone();
+                                        spawn_local(async move { ui.decide_mcp_approval(id, false).await });
+                                    }
+                                >
+                                    {if busy { "Ожидайте…" } else { "Отклонить" }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn primary"
+                                    disabled=move || busy
+                                    on:click=move |_| {
+                                        let id = approve_id.clone();
+                                        spawn_local(async move { ui.decide_mcp_approval(id, true).await });
+                                    }
+                                >
+                                    {if busy { "Выполняю…" } else { "Подтвердить" }}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                }.into_any()
+            }}
         </div>
     }
 }

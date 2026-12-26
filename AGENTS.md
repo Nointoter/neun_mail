@@ -17,45 +17,50 @@ SurrealDB `neun/control`). Перед продолжением работы:
 После завершения этапа обновляй `docs/STATUS.md` и handoff-заметку в БД. Не
 оставляй важные решения и ограничения только в чате.
 
-## Текущая стадия (26.12.2026 ~01:05 +05:00)
+## Текущая стадия (26.12.2026 ~17:15 +05:00)
 
 MVP-код готов: Leptos-интерфейс (`src/app.rs`, `src/api.rs`, `styles.css`) и
-Rust-бэкенд (**24 Tauri-команды**). `cargo test -p neun-mail --quiet` —
-**34 passed**. Добавлены трей Windows, настраиваемый фоновый автоопрос Inbox,
-локальные системные уведомления и общее окно настроек
-«Уведомления и работа в фоне». Настройки (`GeneralSettings`, ключ `general` в
-SQLite `settings`) меняют поведение без перезапуска:
+Rust-бэкенд (**26 Tauri-команд**). `cargo test -p neun-mail --quiet` —
+**41 passed**. Есть трей Windows, настраиваемый фоновый автоопрос Inbox,
+локальные уведомления, общий экран настроек и Windows-only MCP-мост
+(`src-tauri/src/mcp.rs`, 12 инструментов, подтверждения в окне приложения).
+Настройки (`general` в SQLite `settings`) меняют поведение без перезапуска:
 `notifications`, `background_sync`, `poll_interval_minutes` (1/5/15/30),
-`tray_enabled`, `close_to_tray`. Последние два относятся только к Windows;
-выключенный трей принудительно снимает закрытие в трей. Уведомления
-показывают только общий текст и число писем, без отправителя/темы/тела.
+`tray_enabled`, `close_to_tray`. Модалка MCP блокирует `Esc`/клики мимо и
+горячие клавиши, пока в очереди есть запросы; выполнение начинается только
+после «Подтвердить». Подробности — `docs/mcp.md` и `docs/STATUS.md`.
 
-Финальные Windows release/MSI/NSIS и Android debug APK пересобраны и
-установлены поверх данных. Живые проверки через WebView DOM/CDP и ADB
-подтвердили окно настроек, сохранение и переживание перезапуска, зависимость
-интервала от автоопроса, реальное системное уведомление на Windows и Android.
-На Windows `WM_CLOSE` скрывает окно при включённом трее (процесс жив), а при
-выключенном трее завершает процесс; настройки возвращены ко всем значениям по
-умолчанию. На Android пользователь выдал `POST_NOTIFICATIONS`; уведомление
-реально пришло после фонового импорта. После ухода на домашний экран Android
-заморозил процесс: письмо загрузилось и уведомило только после возврата
-в приложение (11,7 с). Это не push/FCM/WorkManager/foreground service.
+**Публичный релиз `v0.1.0`** — <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.0>
+(id `497678606`). Тег по-прежнему указывает на `eafcb91`, не переносить его;
+Windows-код релиза — `cc45e06`; заметки — `docs/releases/v0.1.0.md`.
+26.12.2026 в тот же релиз добавлен **подписанный Android release APK**
+`NEUN-Mail_0.1.0_android-universal.apk` (48 789 437 Б, SHA-256
+`175cc4e3ab18f17392d1b57650b18f018b4734f2da360362afa02eebafbddf76`) и
+отдельный `SHA256SUMS-android.txt`; package `ru.neun.mail`, versionName 0.1.0,
+versionCode 1000, ABI arm64-v8a/armeabi-v7a/x86/x86_64, подпись v2.
+Windows-ассеты (NSIS, MSI, portable ZIP, `SHA256SUMS.txt`) не заменялись и
+остались побайтно прежними; их нельзя перезаписывать. Тело/заголовок релиза
+обновлены на Windows + Android, оба Android-файла скачаны обратно и сверены.
+Исходники и бинарники `releases/` (игнорируются git) не менять при правках
+документации релиза.
 
-Все 4 тестовых письма-метки `NEUN tray autosync smoke 25.12.2026` убраны со
-всех копий: 4 Inbox + 4 Sent → Trash → безвозвратное удаление только этих 8;
-две старые строки Trash не тронуты. Android после sync: **907 писем,
-74 вложения, 0 меток**. Windows после sync-чтения обычной почты: **1019 писем,
-129 вложений, 0 черновиков, 0 меток**, `quick_check ok`; рост с 947/75 —
-только загрузка настоящих старых писем в кэш, не изменения почты. Полные
-результаты, ограничения и история — в `docs/STATUS.md`.
+**MCP не входит в опубликованные Windows-бинарники 0.1.0** (они собраны до
+MCP); на Android MCP отсутствует. MCP доступен только при сборке из текущих
+исходников. Изолированный E2E на синтетической БД (`ru.neun.mail.mcptest`,
+без сети и реальной почты) прошёл: чтение, approve save/delete draft,
+reject всех опасных запросов с проверкой неизменности SQLite, неверный/
+ротированный токен, отказ без GUI. Тестовый GUI остановлен, временные данные
+удалены. 41 unit-тест и release-сборки Windows/Android успешны.
 
-Публичный Windows-релиз `v0.1.0` опубликован 26.12.2026:
-<https://github.com/Nointoter/neun_mail/releases/tag/v0.1.0>. Тег указывает
-на `eafcb91`, код — `cc45e06`, заметки — `docs/releases/v0.1.0.md`. Assets:
-NSIS, MSI, portable ZIP и `SHA256SUMS.txt`; они скачаны с GitHub обратно и
-сверены. Android debug APK в публичный релиз не включён: release-подписи нет,
-он не предназначен для стабильного распространения. Исходники и бинарники
-`releases/` (игнорируются git) не менять при правках документации релиза.
+**Android release-ключ:** `releases/android-signing/neun-mail-release.p12`
+(alias `neun-mail-release`, RSA 4096), параметры —
+игнорируемый `src-tauri/gen/android/keystore.properties`. Пароль не выводить.
+**Пользователю нужно хранить `.p12` и пароль вместе в резервной копии**; без
+них нельзя обновлять уже установленный `ru.neun.mail`. Release APK проверен
+`apksigner`/`aapt2`/`zipalign`, но на устройство не ставился: там debug-сборка
+с другим подписантом, а её удаление стёрло бы данные пользователя. Не
+удалять приложение с устройства без явного согласия; live smoke был на debug.
+Инструкции — `docs/android-signing.md`.
 
 ## Важные технические решения
 
@@ -85,6 +90,23 @@ NSIS, MSI, portable ZIP и `SHA256SUMS.txt`; они скачаны с GitHub о�
   завершают процесс. Модуль `background.rs` платформенно-нейтрален. Не
   заменять трей скрытым окном без доступа к нему: выключенный трей = обычное
   закрытие приложения.
+- MCP — Windows-only `mcp.rs`: `--mcp` запускает stdio-шим до named pipe
+  работающего GUI; discovery с токеном пишется в
+  `%LOCALAPPDATA%\ru.neun.mail\mcp-bridge.json` и меняется каждый запуск.
+  Токен не логировать и не коммитить. Читающие tools выполняются сразу,
+  изменяющие становятся `pending` и ждут решения пользователя в модалке
+  (`mcp_pending_approvals` / `mcp_decide_approval`); `Esc`, backdrop и
+  горячие клавиши заблокированы, пока очередь не пуста. Не обходить
+  подтверждение и не выполнять опасную операцию до approve. TTL: pending
+  300 с, finished 900 с; повторное решение не повторяет действие. Мост не
+  входит в опубликованные Windows-бинарники 0.1.0 и отсутствует на Android.
+  Подробности — `docs/mcp.md`.
+- Android release подписывается в `src-tauri/gen/android/app/build.gradle.kts`
+  из игнорируемого `keystore.properties`; без него release-сборка должна
+  падать — debug-подпись как fallback запрещена. `.p12` и пароль не выводить
+  и не коммитить; пользователю нужно хранить их вместе. Только release-ключ
+  даёт обновлять установленный `ru.neun.mail`; APK универсальный (4 ABI).
+  Проверка и пересборка — `docs/android-signing.md`.
 
 ## Сборка и проверки (Windows PowerShell, из корня)
 
@@ -96,9 +118,16 @@ trunk build --release
 cargo tauri build                         # release exe + MSI + NSIS
 cargo tauri build --debug --no-bundle     # debug exe
 cargo tauri android build --debug --apk   # debug universal APK
+cargo tauri android build --apk --ci      # signed release universal APK; нужен keystore.properties, NO_COLOR=true
 adb devices
 adb -s fae628fb install -r -t "src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk"
 ```
+
+Release APK после подписанной сборки:
+`src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`.
+Проверять `apksigner verify --verbose --print-certs`, `aapt2 dump badging` и
+`aapt2 dump xmltree` (нет debuggable), `zipalign -c -v 4`. Не публиковать
+APK/README без актуальных SHA-256 и не заменять Windows-ассеты релиза.
 
 APK после текущей сборки:
 `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`.
