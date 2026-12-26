@@ -75,6 +75,39 @@ fn apply_theme(theme: &str) {
     {
         let _ = element.set_attribute("data-theme", theme);
     }
+    // On Android MainActivity exposes this tiny bridge so the status-bar
+    // icons follow the in-app theme, not just the system dark-mode setting.
+    // It is a no-op on desktop and if the bridge is unavailable.
+    let dark = theme == "dark";
+    if let Some(window) = web_sys::window() {
+        let window: JsValue = window.into();
+        if let Ok(bridge) = js_sys::Reflect::get(&window, &JsValue::from_str("__neunSystemBars")) {
+            if let Ok(setter) = js_sys::Reflect::get(&bridge, &JsValue::from_str("setDarkTheme")) {
+                if let Ok(setter) = setter.dyn_into::<js_sys::Function>() {
+                    let _ = setter.call1(&bridge, &JsValue::from_bool(dark));
+                }
+            }
+        }
+    }
+}
+
+/// Android WebView can report `env(safe-area-inset-top)` as 0 in landscape
+/// while the status bar still overlays the page. Ask MainActivity for the
+/// real status-bar inset on load and on every viewport change; the bridge
+/// writes `--neun-status-inset`, which CSS combines with `env()`.
+fn sync_native_status_bar_inset() {
+    let Some(window) = web_sys::window() else { return };
+    let Ok(bridge) = js_sys::Reflect::get(&window, &JsValue::from_str("__neunSystemBars")) else {
+        return;
+    };
+    if bridge.is_undefined() || bridge.is_null() {
+        return;
+    }
+    if let Ok(request) = js_sys::Reflect::get(&bridge, &JsValue::from_str("requestStatusBarInset")) {
+        if let Ok(request) = request.dyn_into::<js_sys::Function>() {
+            let _ = request.call0(&bridge);
+        }
+    }
 }
 
 fn save_theme(theme: &str) {
@@ -378,6 +411,7 @@ struct Ui {
     view: RwSignal<&'static str>,
     list_loading: RwSignal<bool>,
     detail_loading: RwSignal<bool>,
+    reader_request: RwSignal<u64>,
     syncing: RwSignal<bool>,
     loading_more: RwSignal<bool>,
     error: RwSignal<Option<String>>,
@@ -420,6 +454,7 @@ impl Ui {
             view: RwSignal::new("folders"),
             list_loading: RwSignal::new(false),
             detail_loading: RwSignal::new(false),
+            reader_request: RwSignal::new(0),
             syncing: RwSignal::new(false),
             loading_more: RwSignal::new(false),
             error: RwSignal::new(None),
@@ -442,6 +477,59 @@ impl Ui {
             mcp_approvals: RwSignal::new(Vec::new()),
             mcp_deciding: RwSignal::new(None),
         }
+    }
+
+    /// Close the topmost dismissible layer. Returns `true` when the action was
+    /// consumed. A pending MCP decision is deliberately not dismissible: it
+    /// blocks Back just like Escape and backdrop clicks.
+    fn close_top_layer(self) -> bool {
+        if self.mcp_approvals.with(|items| !items.is_empty()) {
+            return true;
+        }
+        if self.drafts.get().is_some() {
+            self.drafts.set(None);
+            return true;
+        }
+        if self.compose.get().is_some() {
+            spawn_local(async move { self.close_compose().await });
+            return true;
+        }
+        if self.settings_draft.get().is_some() {
+            self.settings_draft.set(None);
+            return true;
+        }
+        if self.account_form.get().is_some() {
+            self.close_account_form();
+            return true;
+        }
+        false
+    }
+
+    /// Leave the reading pane, cancelling any in-flight message request so a
+    /// late response cannot restore the letter after the user went back.
+    fn leave_reader(self) {
+        self.reader_request.update(|request| *request = request.wrapping_add(1));
+        self.detail_loading.set(false);
+        self.selected_message.set(None);
+        self.view.set("list");
+    }
+
+    /// Android system/gesture Back: overlays first, then reader -> list ->
+    /// folders. At the root we return `false` so the native side can move the
+    /// task to the background instead of destroying the app.
+    fn handle_back(self) -> bool {
+        if self.close_top_layer() {
+            return true;
+        }
+        if self.view.get() == "reader" || self.selected_message.get().is_some() {
+            self.leave_reader();
+            return true;
+        }
+        if self.view.get() == "list" {
+            self.view.set("folders");
+            return true;
+        }
+        false
     }
 
     fn request_notifications_once(self) {
@@ -755,7 +843,13 @@ impl Ui {
         if !allow_remote_images {
             self.selected_message.set(None);
         }
-        match api::get_message(id, allow_remote_images).await {
+        let request = self.reader_request.get().wrapping_add(1);
+        self.reader_request.set(request);
+        let result = api::get_message(id, allow_remote_images).await;
+        if self.reader_request.get() != request {
+            return;
+        }
+        match result {
             Ok(detail) => {
                 let has_html = !detail.body_html.trim().is_empty();
                 let was_unread = !detail.message.is_read;
@@ -1448,16 +1542,8 @@ pub fn App() -> impl IntoView {
             || ui.settings_draft.get().is_some()
             || ui.drafts.get().is_some()
         {
-            if key == "Escape" {
-                if ui.compose.get().is_some() {
-                    spawn_local(async move { ui.close_compose().await });
-                } else if ui.account_form.get().is_some() {
-                    ui.close_account_form();
-                } else if ui.settings_draft.get().is_some() {
-                    ui.settings_draft.set(None);
-                } else {
-                    ui.drafts.set(None);
-                }
+            if key == "Escape" && ui.close_top_layer() {
+                event.prevent_default();
             }
             return;
         }
@@ -1470,9 +1556,8 @@ pub fn App() -> impl IntoView {
         let typing = matches!(active_tag.as_str(), "INPUT" | "TEXTAREA" | "SELECT");
 
         if key == "Escape" {
-            if !typing && ui.selected_message.get().is_some() {
-                ui.selected_message.set(None);
-                ui.view.set("list");
+            if !typing && (ui.view.get() == "reader" || ui.selected_message.get().is_some()) {
+                ui.leave_reader();
             }
             return;
         }
@@ -1547,6 +1632,29 @@ pub fn App() -> impl IntoView {
         }
     });
     on_cleanup(move || hotkeys.remove());
+
+    // Android's system/gesture Back calls this synchronous bridge from
+    // MainActivity. A `true` result means the event was consumed; at the root
+    // the native side keeps the task alive in the background.
+    let back_handler = Closure::<dyn Fn() -> bool>::new(move || ui.handle_back());
+    if let Some(window) = web_sys::window() {
+        let window: js_sys::Object = window.into();
+        let _ = js_sys::Reflect::set(
+            window.as_ref(),
+            &JsValue::from_str("__neunHandleBack"),
+            back_handler.as_ref(),
+        );
+        back_handler.forget();
+    }
+
+    let inset_sync = Closure::<dyn Fn()>::new(move || sync_native_status_bar_inset());
+    if let Some(window) = web_sys::window() {
+        let _ = window.add_event_listener_with_callback("resize", inset_sync.as_ref().unchecked_ref());
+        let _ =
+            window.add_event_listener_with_callback("orientationchange", inset_sync.as_ref().unchecked_ref());
+    }
+    sync_native_status_bar_inset();
+    inset_sync.forget();
 
     view! {
         <div
@@ -1855,7 +1963,7 @@ fn ListPane(ui: Ui) -> impl IntoView {
                     title="К папкам"
                     aria-label="К папкам"
                     on:click=move |_| ui.view.set("folders")
-                >"←"</button>
+                >"← Назад"</button>
                 <div class="pane-head-text">
                     <h2>{title}</h2>
                     <small>{count_label}</small>
@@ -1988,6 +2096,14 @@ fn ListPane(ui: Ui) -> impl IntoView {
 fn ReaderPane(ui: Ui) -> impl IntoView {
     view! {
         <section class="pane pane-reader">
+            <div class="reader-mobile-nav">
+                <button
+                    class="btn ghost mobile-back"
+                    title="Назад к письмам"
+                    aria-label="Назад к письмам"
+                    on:click=move |_| ui.leave_reader()
+                >"← Назад"</button>
+            </div>
             <Show when=move || ui.detail_loading.get()>
                 <div class="reader-loading"><span class="spin spinning">"↻"</span>" Открываем письмо…"</div>
             </Show>

@@ -1,6 +1,95 @@
 # NEUN Mail — статус
 
-Обновлено: 26.12.2026 около 17:15 +05:00 (Asia/Yekaterinburg).
+Обновлено: 26.12.2026 около 23:30 +05:00 (Asia/Yekaterinburg).
+
+## Android: системный Back и safe-area (26.12.2026 ~23:30)
+
+Исправление подготовлено после публикации `v0.1.0`; оно **не опубликовано**,
+старый APK и GitHub Release не менялись. Изменены `src/app.rs`, `styles.css`,
+`src-tauri/gen/android/app/src/main/java/ru/neun/mail/MainActivity.kt`
+(рабочее дерево `main` поверх `399bf76`).
+
+### Что изменено
+
+- **Системный и жестовый Back.** `MainActivity` регистрирует
+  `OnBackPressedCallback` и синхронно вызывает `window.__neunHandleBack()`.
+  Один порядок: MCP-подтверждение (не закрывается, событие поглощается) →
+  верхний оверлей (черновики, редактор, настройки, форма аккаунта) → открытое
+  письмо → список → папки → корень. На корне событие не поглощается:
+  `moveTaskToBack(true)` переводит задачу в фон (процесс и состояние остаются
+  живыми; из Recents задача закрывается обычно); `finish()` — только если
+  `moveTaskToBack` вернул `false`.
+- **Экранные «Назад».** В списке кнопка стала «← Назад» (aria `К папкам`), в
+  панели чтения добавлена `.reader-mobile-nav` с «← Назад» (aria `Назад к
+  письмам`) до загрузки содержимого. Обе используют ту же навигацию.
+- **Устаревшая загрузка.** `reader_request` — поколение запроса; `leave_reader`
+  его увеличивает. Поздний ответ `get_message` после Back не восстанавливает
+  reader и не меняет выбор. `Esc` на десктопе идёт через тот же
+  `close_top_layer`; Back доступен и пока письмо ещё загружается.
+- **Safe-area сверху.** `.topbar` резервирует статус-бар (фон уходит под него,
+  контролы — нет), мобильные `.overlay`, `.modal-card` и `.compose-card`
+  учитывают верхний inset. В WebView `env(safe-area-inset-top)` в альбомной
+  ориентации оказался `0`, хотя статус-бар (63 px) продолжает перекрывать
+  страницу. Поэтому CSS использует
+  `--neun-top-inset: max(env(safe-area-inset-top, 0px), var(--neun-status-inset, 0px))`,
+  а `SystemBarBridge.requestStatusBarInset()` на `WindowInsetsCompat` сообщает
+  реальную высоту `statusBars().top` при загрузке и на `resize` /
+  `orientationchange`.
+- **Контраст иконок статус-бара.** `apply_theme` вызывает
+  `window.__neunSystemBars.setDarkTheme(dark)`; Android переключает
+  `isAppearanceLightStatusBars`/`isAppearanceLightNavigationBars`. Вне
+  Android/старой сборке мост отсутствует — вызов безопасно пропускается.
+
+### Проверка (Android 15, эмулятор, синтетические данные)
+
+AVD `neun_mail_api35` (API 35, `emulator-5554`), финальный **release** APK;
+синтетическая БД: один `test@example.invalid`, 3 папки, 4 письма. Реальный
+`fae628fb` (debug-сборка, настоящая почта) не запускался и не изменялся.
+
+- Портрет 412×915: `envTop=49`, topbar `y=0 h=103`, первый контрол
+  `y=57.6` — не перекрывается статус-баром; кнопка «← Назад» списка
+  `x=12 y=121.5 w=73.7 h=36`.
+- Альбомная 915×412: `envTop=0`, мост выставил
+  `--neun-status-inset=24.0px`, topbar `h=82`, первый контрол `y=34.6`;
+  статус-бар (11:27) и логотип больше не пересекаются. Поворот
+  landscape→portrait→landscape обновляет inset (24 → 49 → 24).
+- `KEYCODE_BACK`: список→папки; форма аккаунта→закрывается только она, вид
+  остаётся `folders`; в папках Back→лаунчер, PID `5333` жив, после
+  `am start` восстанавливается `folders`. Reader: системный Back→`list`
+  (4 строки), экранная «← Назад»→`list`, кнопка списка→`folders`.
+- Back во время загрузки: на момент вызова `view=reader`, индикатор
+  `.reader-loading` и кнопка «← Назад» видимы, `handled=true`; через 1,2 с
+  `view=list`, `loading=false`, `readerSubject=null` — ответ `get_message`
+  не восстановил reader.
+- Редактор письма: системный Back показывает нативное подтверждение
+  «Закрыть редактор письма?…», `Ok` закрывает редактор (`view=list`,
+  оверлеев 0); `Cancel`/Back на диалоге оставляют редактор. Оверлеи настроек
+  и черновиков также закрывались по Back (проверено до добавления
+  inset-моста; их код не менялся).
+- Тёмная тема: иконки статус-бара светлые на тёмном topbar, после возврата
+  светлой — тёмные; `setDarkTheme` вызывается при переключении. Скриншоты:
+  `reports/android-back-light.png`, `reports/android-back-dark.png`,
+  `reports/android-back-landscape.png`.
+- `cargo test -p neun-mail --quiet` — **41 passed**; `trunk build` — успех
+  (3 прежних warning); `cargo tauri android build --apk --ci` — exit 0
+  (`target/android-back-build3.log`, APK 23:27:02).
+- `apksigner` 36.0.0: `Verifies`, схема v2, один signer, SHA-256 сертификата
+  `ae94e4b0…40e0a6`; `aapt2`: `ru.neun.mail`, versionCode 1000, versionName
+  0.1.0, ABI arm64-v8a/armeabi-v7a/x86/x86_64; `zipalign -c -v 4` успешен.
+
+### Финальный APK (локально, не опубликован)
+
+| Файл | Размер, Б | SHA-256 |
+| --- | ---: | --- |
+| `releases/android-back-fix/NEUN-Mail_0.1.0_android-back-fix.apk` | 48 805 821 | `a2ec4f1187f881d6fae57752c846ce57c7dc28aab6889515038eaa7ae53089c7` |
+| `releases/android-back-fix/SHA256SUMS.txt` | 104 | — |
+
+Опубликованный `NEUN-Mail_0.1.0_android-universal.apk` (48 789 437 Б,
+SHA-256 `175cc4e3…afbddf76`) остался побайтно прежним; его ассет нельзя
+перезаписывать. Новая сборка имеет ту же versionName/versionCode и подпись,
+но в GitHub Release не загружалась; вопрос о новом релизе/замене старого
+ассета решается с пользователем. Release нельзя поставить поверх debug-сборки
+на realme без удаления данных, поэтому живая проверка — только эмулятор.
 
 ## Публичный релиз v0.1.0 — 26.12.2026
 
@@ -464,6 +553,9 @@ MessageDialogButtons::OkCancel).show(callback)` и ждёт ответа чер�
   подтверждение и счётчики. Черновики, ответ/пересылка, звезда, ручное
   перемещение между произвольными папками и поиск на Android пока не
   прогонялись; см. Android-раздел ниже.
+- Исправление Android Back/safe-area от 26.12.2026 проверено на эмуляторе
+  Android 15 с синтетическими данными; на realme с debug-сборкой и реальной
+  почтой release-APK не ставился. В опубликованном `v0.1.0` исправления нет.
 
 ## Предыдущая проверка Windows: mail.ru, release-сборка
 

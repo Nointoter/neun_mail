@@ -17,7 +17,7 @@ SurrealDB `neun/control`). Перед продолжением работы:
 После завершения этапа обновляй `docs/STATUS.md` и handoff-заметку в БД. Не
 оставляй важные решения и ограничения только в чате.
 
-## Текущая стадия (26.12.2026 ~17:15 +05:00)
+## Текущая стадия (26.12.2026 ~23:30 +05:00)
 
 MVP-код готов: Leptos-интерфейс (`src/app.rs`, `src/api.rs`, `styles.css`) и
 Rust-бэкенд (**26 Tauri-команд**). `cargo test -p neun-mail --quiet` —
@@ -43,6 +43,26 @@ Windows-ассеты (NSIS, MSI, portable ZIP, `SHA256SUMS.txt`) не замен
 обновлены на Windows + Android, оба Android-файла скачаны обратно и сверены.
 Исходники и бинарники `releases/` (игнорируются git) не менять при правках
 документации релиза.
+
+**Исправление Android Back и safe-area (26.12.2026 ~23:30) — локально, НЕ
+опубликовано.** `src/app.rs`, `styles.css` и
+`src-tauri/gen/android/app/src/main/java/ru/neun/mail/MainActivity.kt`:
+системный/жестовый Back идёт по иерархии оверлей → письмо → список → папки →
+фон (`moveTaskToBack`, не `finish`), у читалки есть экранная «← Назад» и
+поколение запроса против позднего `get_message`; topbar/оверлеи учитывают
+статус-бар в портрете и альбомной ориентации (`--neun-top-inset` +
+`requestStatusBarInset`), иконки статус-бара следуют теме
+(`setDarkTheme`). Проверено на Android 15 AVD `neun_mail_api35`
+(`emulator-5554`, синтетические данные): `cargo test -p neun-mail --quiet` —
+41 passed, release-сборка exit 0. Локальный APK:
+`releases/android-back-fix/NEUN-Mail_0.1.0_android-back-fix.apk`,
+48 805 821 Б, SHA-256
+`a2ec4f1187f881d6fae57752c846ce57c7dc28aab6889515038eaa7ae53089c7`.
+Опубликованный `v0.1.0` APK (48 789 437 Б, `175cc4e3…`) **не менялся** и
+этого исправления не содержит; решение о новой публикации — за пользователем.
+Реальный `fae628fb` (debug-сборка, настоящая почта) не трогать: release поверх
+неё без удаления данных не ставится. Подробности и evidence — `docs/STATUS.md`,
+`reports/android-back-*.png`.
 
 **MCP не входит в опубликованные Windows-бинарники 0.1.0** (они собраны до
 MCP); на Android MCP отсутствует. MCP доступен только при сборке из текущих
