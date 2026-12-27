@@ -4,16 +4,15 @@ MVP почтового клиента для Windows и Android: **Tauri 2 + Rus
 (CSR/WASM, Trunk)** с локальным кэшем SQLite. Интерфейс русский, адаптивный,
 со светлой и тёмной темами.
 
-**Скачать:** [NEUN Mail 0.1.0 для Windows x64 и Android](https://github.com/Nointoter/neun_mail/releases/tag/v0.1.0)
-([заметки о выпуске](docs/releases/v0.1.0.md)). Для Windows — установщики NSIS
-и MSI, portable-архив и SHA-256; они не подписаны сертификатом кода, поэтому
+**Скачать:** [NEUN Mail 0.1.1 для Android](https://github.com/Nointoter/neun_mail/releases/tag/v0.1.1) ·
+[NEUN Mail 0.1.0 для Windows x64](https://github.com/Nointoter/neun_mail/releases/tag/v0.1.0)
+([заметки v0.1.1](docs/releases/v0.1.1.md), [v0.1.0](docs/releases/v0.1.0.md)).
+В `v0.1.1` входит только Android-исправление кнопки «Назад» и safe-area;
+Windows-сборки остаются в `v0.1.0`. Для Windows — установщики NSIS и MSI,
+portable-архив и SHA-256; они не подписаны сертификатом кода, поэтому
 SmartScreen может показать предупреждение. Для Android — подписанный
 универсальный release APK и отдельные контрольные суммы SHA-256
 ([подпись и проверка](docs/android-signing.md)).
-
-Исправление Android-кнопки «Назад» и safe-area от 26.12.2026 есть в текущих
-исходниках и локальной сборке; в опубликованный APK `v0.1.0` оно не входит
-(см. `docs/STATUS.md`).
 
 ## Возможности
 
@@ -40,8 +39,9 @@ SmartScreen может показать предупреждение. Для And
 - Фоновая проверка «Входящих» по таймеру 1/5/15/30 минут, системные
   уведомления без темы и отправителя, трей Windows и общий экран настроек.
   На Android фон зависит от того, не заморозила ли процесс система.
-- **MCP-мост для Windows** — в исходниках после публикации v0.1.0; в
-  опубликованные бинарники 0.1.0 не входит. Локальный stdio-сервер
+- **MCP-мост для Windows** — в текущих исходниках; в опубликованные
+  Windows-бинарники 0.1.0 и Android-сборку 0.1.1 не входит. Локальный
+  stdio-сервер
   (`neun-mail.exe --mcp`) даёт чтение кэша и запросы на действия; каждое
   изменение выполняется только после подтверждения в окне приложения.
   Подробности — в [`docs/mcp.md`](docs/mcp.md).
@@ -106,7 +106,7 @@ adb install -r <путь-к-apk>
 APK после сборки обычно находится в
 `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`
 (точный путь зависит от пакета и ABI; его печатает Tauri CLI).
-Для подписанной release-сборки (проверено на 0.1.0):
+Для подписанной release-сборки (проверено на 0.1.0 и 0.1.1):
 
 ```powershell
 $env:NO_COLOR='true'
@@ -175,8 +175,10 @@ cargo tauri android build --apk --ci
   HTML/Текст, удаление аккаунта и разрешение внешних изображений. Release APK
   0.1.0 проверен по подписи, package/version и ABI (см.
   [`docs/android-signing.md`](docs/android-signing.md)), но на устройство не
-  устанавливался: live Android smoke выполнялся на debug-сборке. Подробности —
-  в `docs/STATUS.md`.
+  устанавливался: live Android smoke выполнялся на debug-сборке. Release APK
+  0.1.1 проверен на эмуляторе Android 15 с синтетической почтой, включая
+  установку обновлением поверх 0.1.0; на реальном устройстве он не
+  проверялся. Подробности — в `docs/STATUS.md`.
 - 25.12.2026 тем же self-send проверены трей, фоновый Rust-опрос, локальные
   уведомления и настройки Windows/Android. На Windows крестик скрывает окно в
   трей, а при выключенном трее завершает процесс; на Android уведомление
