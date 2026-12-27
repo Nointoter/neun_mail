@@ -126,7 +126,7 @@ $out | Select-String 'Alias name|Owner:|Valid from|SHA256:'
 - После загрузки APK скачивается обратно через GitHub API: размер и SHA-256
   должны совпасть с локальными, ассеты Windows — остаться прежними.
 - `versionCode`/`versionName` задаются в
-  `src-tauri/gen/android/app/tauri.properties` (сейчас `1000`/`0.1.0`).
+  `src-tauri/gen/android/app/tauri.properties` (сейчас `1001`/`0.1.1`).
   Каждый следующий публичный APK должен иметь больший `versionCode`; подпись
   — тем же release-ключом. Автообновления в приложении нет: APK устанавливается
   вручную, а Android проверит, что подпись совпадает с установленной.

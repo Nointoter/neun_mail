@@ -1,11 +1,47 @@
 # NEUN Mail — статус
 
-Обновлено: 26.12.2026 около 23:30 +05:00 (Asia/Yekaterinburg).
+Обновлено: 27.12.2026 около 11:42 +05:00 (Asia/Yekaterinburg).
 
-## Android: системный Back и safe-area (26.12.2026 ~23:30)
+## Публичный релиз v0.1.1 — Android Back и safe-area (27.12.2026)
 
-Исправление подготовлено после публикации `v0.1.0`; оно **не опубликовано**,
-старый APK и GitHub Release не менялись. Изменены `src/app.rs`, `styles.css`,
+Опубликован: <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.1>
+(GitHub Release id `499257217`, `published_at` 2026-12-27T06:39:37Z, latest).
+Аннотированный тег `v0.1.1` указывает на `c0308ec` («Release 0.1.1 for
+Android»), код исправления — `4df3400`; `main` запушен. В релизе **только
+Android**; Windows-сборок нет, они остаются в `v0.1.0`.
+
+| Файл | Размер, Б | SHA-256 |
+| --- | ---: | --- |
+| `NEUN-Mail_0.1.1_android-universal.apk` | 48 822 253 | `430e5e7842c25ae2ee3961f0ad3ba2d8b4c6583ab4eda9eef39f518bddd4eca0` |
+| `SHA256SUMS-android.txt` | 105 | `7f31fc0c144dac46b4eae87af96fc3036c4bc5ba3abfdab18e57dc1d65d263e6` |
+
+APK: `ru.neun.mail`, versionName `0.1.1`, versionCode `1001`, minSdk 24,
+targetSdk 37, ABI arm64-v8a/armeabi-v7a/x86/x86_64; release-подпись v2, тот же
+сертификат `ae94e4b0…40e0a6`, не debuggable; `zipalign -c -v 4` успешен.
+Заметки — `docs/releases/v0.1.1.md`.
+
+- `cargo test -p neun-mail --quiet` — 41 passed; `trunk build` — успех (3
+  прежних warning); `cargo tauri android build --apk --ci` — exit 0
+  (`target/android-0.1.1-build.log`); Tauri выставил `tauri.properties`
+  `versionName=0.1.1`, `versionCode=1001`.
+- Обновление поверх `0.1.0` на AVD `neun_mail_api35`: до установки
+  versionCode/Name `1000`/`0.1.0`, `adb install -r` — Success, после —
+  `1001`/`0.1.1`; UI до и после показывает те же 4 синтетических письма и
+  аккаунт, системный Back из списка → папки работает. Удаления/очистки
+  данных не было.
+- Оба ассета скачаны обратно с GitHub: размеры и SHA-256 совпали с локальными,
+  контрольная сумма из `SHA256SUMS-android.txt` совпала с APK; тело релиза
+  совпадает с `docs/releases/v0.1.1.md`; latest = `v0.1.1`.
+- Все шесть ассетов `v0.1.0` по id/имени/размеру/digest/updated_at не
+  изменились; тег `v0.1.0` по-прежнему `eafcb91`.
+- На реальном устройстве release APK не устанавливался (там debug-сборка);
+  live-проверка — Android 15 AVD с синтетической почтой.
+
+## Android: системный Back и safe-area — подготовка (26.12.2026 ~23:30)
+
+Раздел описывает состояние до публикации. Исправление **опубликовано
+27.12.2026 в `v0.1.1`** (см. раздел выше); старый APK и GitHub Release
+`v0.1.0` не менялись. Изменены `src/app.rs`, `styles.css`,
 `src-tauri/gen/android/app/src/main/java/ru/neun/mail/MainActivity.kt`
 (рабочее дерево `main` поверх `399bf76`).
 
@@ -77,7 +113,7 @@ AVD `neun_mail_api35` (API 35, `emulator-5554`), финальный **release** 
   `ae94e4b0…40e0a6`; `aapt2`: `ru.neun.mail`, versionCode 1000, versionName
   0.1.0, ABI arm64-v8a/armeabi-v7a/x86/x86_64; `zipalign -c -v 4` успешен.
 
-### Финальный APK (локально, не опубликован)
+### Промежуточная сборка 26.12.2026 (не публиковалась)
 
 | Файл | Размер, Б | SHA-256 |
 | --- | ---: | --- |
@@ -86,10 +122,10 @@ AVD `neun_mail_api35` (API 35, `emulator-5554`), финальный **release** 
 
 Опубликованный `NEUN-Mail_0.1.0_android-universal.apk` (48 789 437 Б,
 SHA-256 `175cc4e3…afbddf76`) остался побайтно прежним; его ассет нельзя
-перезаписывать. Новая сборка имеет ту же versionName/versionCode и подпись,
-но в GitHub Release не загружалась; вопрос о новом релизе/замене старого
-ассета решается с пользователем. Release нельзя поставить поверх debug-сборки
-на realme без удаления данных, поэтому живая проверка — только эмулятор.
+перезаписывать. Промежуточная сборка имела ту же versionName/versionCode
+0.1.0 и подпись, но в GitHub Release не загружалась и заменена опубликованной
+сборкой 0.1.1 (раздел выше). Release нельзя поставить поверх debug-сборки на
+realme без удаления данных, поэтому живая проверка — только эмулятор.
 
 ## Публичный релиз v0.1.0 — 26.12.2026
 
@@ -554,8 +590,9 @@ MessageDialogButtons::OkCancel).show(callback)` и ждёт ответа чер�
   перемещение между произвольными папками и поиск на Android пока не
   прогонялись; см. Android-раздел ниже.
 - Исправление Android Back/safe-area от 26.12.2026 проверено на эмуляторе
-  Android 15 с синтетическими данными; на realme с debug-сборкой и реальной
-  почтой release-APK не ставился. В опубликованном `v0.1.0` исправления нет.
+  Android 15 с синтетическими данными и опубликовано в `v0.1.1`; на realme с
+  debug-сборкой и реальной почтой release-APK не ставился. В `v0.1.0`
+  исправления нет; Windows-сборок в `v0.1.1` нет.
 
 ## Предыдущая проверка Windows: mail.ru, release-сборка
 

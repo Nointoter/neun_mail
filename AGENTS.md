@@ -17,7 +17,7 @@ SurrealDB `neun/control`). Перед продолжением работы:
 После завершения этапа обновляй `docs/STATUS.md` и handoff-заметку в БД. Не
 оставляй важные решения и ограничения только в чате.
 
-## Текущая стадия (26.12.2026 ~23:30 +05:00)
+## Текущая стадия (27.12.2026 около 11:42 +05:00)
 
 MVP-код готов: Leptos-интерфейс (`src/app.rs`, `src/api.rs`, `styles.css`) и
 Rust-бэкенд (**26 Tauri-команд**). `cargo test -p neun-mail --quiet` —
@@ -29,6 +29,21 @@ Rust-бэкенд (**26 Tauri-команд**). `cargo test -p neun-mail --quiet`
 `tray_enabled`, `close_to_tray`. Модалка MCP блокирует `Esc`/клики мимо и
 горячие клавиши, пока в очереди есть запросы; выполнение начинается только
 после «Подтвердить». Подробности — `docs/mcp.md` и `docs/STATUS.md`.
+
+**Публичный релиз `v0.1.1` (Android)** — <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.1>
+(id `499257217`, `published_at` 2026-12-27T06:39:37Z; помечен latest).
+Аннотированный тег `v0.1.1` указывает на `c0308ec` («Release 0.1.1 for
+Android»), код исправления — `4df3400`; `main` запушен. В релизе **только
+Android**: `NEUN-Mail_0.1.1_android-universal.apk` (48 822 253 Б, SHA-256
+`430e5e7842c25ae2ee3961f0ad3ba2d8b4c6583ab4eda9eef39f518bddd4eca0`) и
+`SHA256SUMS-android.txt` (105 Б, SHA-256
+`7f31fc0c144dac46b4eae87af96fc3036c4bc5ba3abfdab18e57dc1d65d263e6`);
+package `ru.neun.mail`, versionName 0.1.1, versionCode 1001, тот же
+release-сертификат, подпись v2. Оба ассета скачаны обратно и сверены, тело
+релиза совпадает с `docs/releases/v0.1.1.md`. Windows-сборок в `v0.1.1` нет;
+`v0.1.0` и все его шесть ассетов не менялись. Обновление `0.1.0` → `0.1.1`
+проверено на AVD Android 15 (`adb install -r` — Success, versionCode
+1000→1001, 4 синтетических письма и аккаунт сохранились).
 
 **Публичный релиз `v0.1.0`** — <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.0>
 (id `497678606`). Тег по-прежнему указывает на `eafcb91`, не переносить его;
@@ -44,8 +59,8 @@ Windows-ассеты (NSIS, MSI, portable ZIP, `SHA256SUMS.txt`) не замен
 Исходники и бинарники `releases/` (игнорируются git) не менять при правках
 документации релиза.
 
-**Исправление Android Back и safe-area (26.12.2026 ~23:30) — локально, НЕ
-опубликовано.** `src/app.rs`, `styles.css` и
+**Android Back и safe-area — опубликовано в `v0.1.1` 27.12.2026.**
+`src/app.rs`, `styles.css` и
 `src-tauri/gen/android/app/src/main/java/ru/neun/mail/MainActivity.kt`:
 системный/жестовый Back идёт по иерархии оверлей → письмо → список → папки →
 фон (`moveTaskToBack`, не `finish`), у читалки есть экранная «← Назад» и
@@ -54,15 +69,15 @@ Windows-ассеты (NSIS, MSI, portable ZIP, `SHA256SUMS.txt`) не замен
 `requestStatusBarInset`), иконки статус-бара следуют теме
 (`setDarkTheme`). Проверено на Android 15 AVD `neun_mail_api35`
 (`emulator-5554`, синтетические данные): `cargo test -p neun-mail --quiet` —
-41 passed, release-сборка exit 0. Локальный APK:
+41 passed, release-сборка exit 0. Промежуточная локальная сборка на базе
+0.1.0 (48 805 821 Б, SHA-256 `a2ec4f11…3089c7`) не публиковалась и заменена
+сборкой 0.1.1:
 `releases/android-back-fix/NEUN-Mail_0.1.0_android-back-fix.apk`,
-48 805 821 Б, SHA-256
-`a2ec4f1187f881d6fae57752c846ce57c7dc28aab6889515038eaa7ae53089c7`.
-Опубликованный `v0.1.0` APK (48 789 437 Б, `175cc4e3…`) **не менялся** и
-этого исправления не содержит; решение о новой публикации — за пользователем.
-Реальный `fae628fb` (debug-сборка, настоящая почта) не трогать: release поверх
-неё без удаления данных не ставится. Подробности и evidence — `docs/STATUS.md`,
-`reports/android-back-*.png`.
+опубликованный APK — `NEUN-Mail_0.1.1_android-universal.apk` (см. раздел
+`v0.1.1` выше). `v0.1.0` APK (48 789 437 Б, `175cc4e3…`) **не менялся** и
+этого исправления не содержит. Реальный `fae628fb` (debug-сборка, настоящая
+почта) не трогать: release поверх неё без удаления данных не ставится.
+Подробности и evidence — `docs/STATUS.md`, `reports/android-back-*.png`.
 
 **MCP не входит в опубликованные Windows-бинарники 0.1.0** (они собраны до
 MCP); на Android MCP отсутствует. MCP доступен только при сборке из текущих
@@ -76,10 +91,11 @@ reject всех опасных запросов с проверкой неизм
 (alias `neun-mail-release`, RSA 4096), параметры —
 игнорируемый `src-tauri/gen/android/keystore.properties`. Пароль не выводить.
 **Пользователю нужно хранить `.p12` и пароль вместе в резервной копии**; без
-них нельзя обновлять уже установленный `ru.neun.mail`. Release APK проверен
-`apksigner`/`aapt2`/`zipalign`, но на устройство не ставился: там debug-сборка
-с другим подписантом, а её удаление стёрло бы данные пользователя. Не
-удалять приложение с устройства без явного согласия; live smoke был на debug.
+них нельзя обновлять уже установленный `ru.neun.mail`. Release APK 0.1.0 и
+0.1.1 проверены `apksigner`/`aapt2`/`zipalign`; 0.1.1 установлен обновлением
+на AVD Android 15, на realme release не ставился: там debug-сборка с другим
+подписантом, а её удаление стёрло бы данные пользователя. Не удалять
+приложение с устройства без явного согласия; live smoke был на debug.
 Инструкции — `docs/android-signing.md`.
 
 ## Важные технические решения
