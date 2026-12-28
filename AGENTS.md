@@ -8,9 +8,12 @@ SurrealDB `neun/control`). Перед продолжением работы:
 - прочитай `docs/STATUS.md` — фактическое состояние, результаты проверок и
   следующий шаг;
 - из `E:\neun\neun_control` выполни `python scripts/projects.py show mail_client`
-  или прочитай заметки `note:mail_client_brief`, `note:mail_client_references`,
-  `note:mail_client_environment`, `note:mail_client_handoff_20261225`,
-  `note:mail_client_result_20261225`;
+  или прочитай актуальные заметки `note:mail_client_handoff_20261228`,
+  `note:mail_client_result_20261228`; история этапов 26–27.12 —
+  `note:mail_client_result_20261226`, `note:mail_client_result_20261227`; ранние
+  `note:mail_client_brief`, `note:mail_client_references`,
+  `note:mail_client_environment`, а `note:mail_client_handoff_20261225` и
+  `note:mail_client_result_20261225` оставлены историческими;
 - прочитай актуальный код и перепроверь сборку/тесты. Старые `test-output.txt`,
   `compile-errors.txt` и логи из `reports/` — не источник истины.
 

@@ -85,9 +85,13 @@
 - Тестовый exe остановлен, временные `%APPDATA%\ru.neun.mail.uitest` и
   `%LOCALAPPDATA%\ru.neun.mail.uitest` удалены; профиль и процесс
   пользовательского NEUN Mail не изменялись.
-- Control plane `E:\neun\neun_control` недоступен (запрос
-  `projects.py show mail_client` — `ConnectionRefused`), поэтому handoff-заметка
-  в SurrealDB не обновлялась; состояние зафиксировано здесь и в `AGENTS.md`.
+- Записано в control plane `E:\neun\neun_control` (SurrealDB `neun/control`):
+  `note:mail_client_result_20261228` и `note:mail_client_handoff_20261228`;
+  задним числом добавлены `note:mail_client_result_20261226` и
+  `note:mail_client_result_20261227`; `note:mail_client_handoff_20261225`
+  помечена как историческая и ссылается на актуальный handoff. Проверка из
+  `E:\neun\neun_control`: `python scripts\projects.py show mail_client`
+  (9 заметок проекта).
 
 ## Публичный релиз v0.1.1 — Android Back и safe-area (27.12.2026)
 
