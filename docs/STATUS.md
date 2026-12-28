@@ -1,13 +1,16 @@
 # NEUN Mail — статус
 
-Обновлено: 28.12.2026 около 21:00 +05:00 (Asia/Yekaterinburg).
+Обновлено: 28.12.2026 20:56 +05:00 (Asia/Yekaterinburg).
 
 ## Публичный релиз v0.1.2 — Windows и Android (28.12.2026)
 
-Опубликован: <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.2>.
-В релизе — Windows x64 и Android. Windows-сборка впервые включает MCP-мост;
-Android-сборка включает исправления 0.1.2 и поведение Back/safe-area из
-v0.1.1. Заметки — `docs/releases/v0.1.2.md`.
+Опубликован: <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.2>
+(id `501102800`, `published_at` `2026-12-28T15:54:11Z` = 20:54:11 +05:00,
+latest; `draft=false`, `prerelease=false`). Аннотированный тег `v0.1.2`
+указывает на `175b7a8` («Release 0.1.2 for Windows and Android»); `main`
+запушен. В релизе — Windows x64 и Android. Windows-сборка впервые включает
+MCP-мост; Android-сборка включает исправления 0.1.2 и поведение
+Back/safe-area из v0.1.1. Заметки — `docs/releases/v0.1.2.md`.
 
 | Файл | Размер, Б | SHA-256 |
 | --- | ---: | --- |
@@ -55,12 +58,17 @@ setup EXE).
   один signer, сертификат `ae94e4b0…40e0a6`; `aapt2 dump badging` — package
   `ru.neun.mail`, versionName 0.1.2, versionCode 1002, minSdk 24, targetSdk
   37, ABI arm64-v8a/armeabi-v7a/x86/x86_64; `zipalign -c -v 4` — успех.
+- **Публикация и обратная сверка.** Сначала создан draft, загружены шесть
+  ассетов; `state=uploaded`, размер и `digest` совпали с локальными
+  SHA-256, тело совпало с `docs/releases/v0.1.2.md`; затем draft снят и
+  включён latest. После публикации все шесть ассетов скачаны **анонимно** по
+  `browser_download_url`, размер и SHA-256 совпали; заголовок, тело, тег
+  `v0.1.2` → `175b7a8` и latest перепроверены через API. `v0.1.0` и `v0.1.1`
+  до/после (id, body, ассеты, `updated_at`) не изменились; их теги не
+  переносились. Итог — `target/v0.1.2-release-created.json` (игнорируется git).
 - **Не проверено live:** успешная отметка прочитанного через реальный IMAP
   (как и прежде). Исправление контраста и настройка проверены на Windows
   debug/CDP и на Android AVD; отдельного Android live-IMAP прогона нет.
-- Ассеты `v0.1.0` и `v0.1.1`, их теги и release-метаданные не изменяются.
-  После публикации все шесть ассетов `v0.1.2` скачиваются обратно и
-  сверяются по размеру и SHA-256; результат дописывается ниже.
 
 ## Контраст письма и постоянная настройка внешних изображений (28.12.2026)
 
@@ -157,10 +165,11 @@ setup EXE).
 ## Публичный релиз v0.1.1 — Android Back и safe-area (27.12.2026)
 
 Опубликован: <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.1>
-(GitHub Release id `499257217`, `published_at` 2026-12-27T06:39:37Z, latest).
+(GitHub Release id `499257217`, `published_at` 2026-12-27T06:39:37Z; на момент
+релиза latest, сейчас latest — `v0.1.2`).
 Аннотированный тег `v0.1.1` указывает на `c0308ec` («Release 0.1.1 for
 Android»), код исправления — `4df3400`; `main` запушен. В релизе **только
-Android**; Windows-сборок нет, они остаются в `v0.1.0`.
+Android**; Windows-сборок нет (Windows оставались в `v0.1.0` до 28.12.2026).
 
 | Файл | Размер, Б | SHA-256 |
 | --- | ---: | --- |
@@ -183,7 +192,8 @@ targetSdk 37, ABI arm64-v8a/armeabi-v7a/x86/x86_64; release-подпись v2, �
   данных не было.
 - Оба ассета скачаны обратно с GitHub: размеры и SHA-256 совпали с локальными,
   контрольная сумма из `SHA256SUMS-android.txt` совпала с APK; тело релиза
-  совпадает с `docs/releases/v0.1.1.md`; latest = `v0.1.1`.
+  совпадает с `docs/releases/v0.1.1.md`; на момент релиза latest — `v0.1.1`
+  (сейчас latest — `v0.1.2`).
 - Все шесть ассетов `v0.1.0` по id/имени/размеру/digest/updated_at не
   изменились; тег `v0.1.0` по-прежнему `eafcb91`.
 - На реальном устройстве release APK не устанавливался (там debug-сборка);

@@ -22,6 +22,11 @@ SurrealDB `neun/control`). Перед продолжением работы:
 
 ## Текущая стадия (28.12.2026 около 21:00 +05:00)
 
+Актуальный публичный релиз — `v0.1.2` (28.12.2026, Windows x64 + Android);
+установленная Windows-версия обновлена с 0.1.0 до 0.1.2 с сохранением
+профиля, приложение оставлено запущенным (PID 26640). MCP входит в
+Windows-сборку 0.1.2.
+
 MVP-код готов: Leptos-интерфейс (`src/app.rs`, `src/api.rs`, `styles.css`) и
 Rust-бэкенд (**26 Tauri-команд**). `cargo test -p neun-mail --quiet` —
 **42 passed**. Есть трей Windows, настраиваемый фоновый автоопрос Inbox,
@@ -51,6 +56,34 @@ Rust-бэкенд (**26 Tauri-команд**). `cargo test -p neun-mail --quiet`
 перезапуска, HTTP/HTTPS, мобильная 390×844); живая IMAP-отметка прочитанного
 не проверена. Детали и скриншоты — `docs/STATUS.md`, `reports/email-contrast-*`,
 `reports/settings-external-images-dark.png`, `reports/external-images-auto-dark.png`.
+
+**Публичный релиз `v0.1.2` (Windows x64 + Android)** —
+<https://github.com/Nointoter/neun_mail/releases/tag/v0.1.2>
+(id `501102800`, `published_at` 2026-12-28T15:54:11Z, latest). Аннотированный
+тег `v0.1.2` → `175b7a8` («Release 0.1.2 for Windows and Android»); `main`
+запушен. Заметки — `docs/releases/v0.1.2.md`. Шесть ассетов: Windows —
+`NEUN-Mail_0.1.2_x64-setup.exe` (4 309 558 Б, SHA-256
+`88cd3b0a295ffab86bed5da9b1bdcfe2bacf63353078680f5e86c4631fa4a919`),
+`NEUN-Mail_0.1.2_x64_en-US.msi` (5 890 048 Б, SHA-256
+`61cf104744a286f06a978b1366abf8ebb2fc49d07dcfaf85e853774a684be937`),
+`NEUN-Mail_0.1.2_windows-x64-portable.zip` (5 629 768 Б, SHA-256
+`1034113ffe230afe05c98c71003f0fa83ac47a6a5873c49ecd58e478cf5b86be`),
+`SHA256SUMS.txt` (299 Б, SHA-256
+`2941ea2b83e90921d24623aba0941257eb3ba977cd5dc78b73f273e40930e4ec`);
+Android — `NEUN-Mail_0.1.2_android-universal.apk` (48 827 245 Б, SHA-256
+`bd21695b4aec3507b0335b6b3e04ad7077b38ee410218585d214047e288ed899`) и
+`SHA256SUMS-android.txt` (104 Б, SHA-256
+`f31bda5a21d3db6da09593f93cc16dbdde038c866cfdd4d186a8a48bedbe73d6`).
+Все шесть загружены в draft, проверены state/size/digest, затем
+опубликованы; после публикации скачаны анонимно и совпали по размеру и
+SHA-256; тело совпадает с заметками. `v0.1.0`/`v0.1.1` и их теги не менялись.
+Обновление установленной Windows 0.1.0 → 0.1.2 (NSIS `/S`) прошло с
+сохранением профиля (1 аккаунт / 1030 писем / 35 папок / 1 settings,
+`integrity_check=ok`); приложение запущено (PID 26640). Android AVD
+0.1.1 → 0.1.2 (`adb install -r`, 1001→1002) — 4 синтетических письма
+сохранились; MCP release-probe — 12 tools, 6 read-only. Установщики Windows
+не подписаны, автообновления нет; живая IMAP-отметка прочитанного не
+проверялась; release APK на realme не ставился.
 
 **Публичный релиз `v0.1.1` (Android)** — <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.1>
 (id `499257217`, `published_at` 2026-12-27T06:39:37Z; на момент релиза latest).
