@@ -272,6 +272,7 @@ pub struct GeneralSettings {
     pub poll_interval_minutes: u32,
     pub tray_enabled: bool,
     pub close_to_tray: bool,
+    pub load_remote_images: bool,
 }
 
 impl Default for GeneralSettings {
@@ -282,6 +283,7 @@ impl Default for GeneralSettings {
             poll_interval_minutes: 1,
             tray_enabled: true,
             close_to_tray: true,
+            load_remote_images: false,
         }
     }
 }

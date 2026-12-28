@@ -384,6 +384,7 @@ pub struct GeneralSettings {
     pub poll_interval_minutes: u32,
     pub tray_enabled: bool,
     pub close_to_tray: bool,
+    pub load_remote_images: bool,
 }
 
 impl Default for GeneralSettings {
@@ -394,6 +395,7 @@ impl Default for GeneralSettings {
             poll_interval_minutes: 1,
             tray_enabled: true,
             close_to_tray: true,
+            load_remote_images: false,
         }
     }
 }
@@ -449,12 +451,18 @@ mod tests {
         assert!(settings.notifications && settings.background_sync);
         assert!(settings.tray_enabled && settings.close_to_tray);
         assert_eq!(settings.poll_interval_minutes, 1);
+        assert!(!settings.load_remote_images);
     }
 
     #[test]
     fn general_settings_roundtrip_and_normalize_invalid_values() {
         let old = serde_json::from_str::<GeneralSettings>(r#"{"notifications":false}"#).unwrap();
-        assert!(!old.notifications && old.background_sync && old.tray_enabled);
+        assert!(
+            !old.notifications
+                && old.background_sync
+                && old.tray_enabled
+                && !old.load_remote_images
+        );
         let unsafe_tray = GeneralSettings {
             tray_enabled: false,
             close_to_tray: true,
@@ -466,5 +474,22 @@ mod tests {
         assert_eq!(unsafe_tray.poll_interval_minutes, 1);
         let json = serde_json::to_string(&unsafe_tray).unwrap();
         assert_eq!(serde_json::from_str::<GeneralSettings>(&json).unwrap(), unsafe_tray);
+    }
+
+    #[test]
+    fn remote_image_loading_is_opt_in_and_persists() {
+        assert!(!GeneralSettings::default().load_remote_images);
+        let enabled = GeneralSettings {
+            load_remote_images: true,
+            ..Default::default()
+        }
+        .sanitized();
+        assert!(enabled.load_remote_images);
+        let json = serde_json::to_string(&enabled).unwrap();
+        assert!(json.contains(r#""loadRemoteImages":true"#));
+        assert_eq!(serde_json::from_str::<GeneralSettings>(&json).unwrap(), enabled);
+
+        let old = serde_json::from_str::<GeneralSettings>(r#"{"notifications":false}"#).unwrap();
+        assert!(!old.load_remote_images);
     }
 }

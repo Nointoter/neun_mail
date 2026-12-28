@@ -279,17 +279,19 @@ fn extract_links(html: &str) -> Vec<String> {
 }
 
 fn wrap_email_html(body: &str) -> String {
+    // HTML emails bring their own backgrounds, usually white. Never let the
+    // app's dark theme recolor the text inside the iframe: a light canvas and
+    // dark default text keep messages readable in either app theme.
     let style = concat!(
-        "html,body{margin:0;padding:0;background:transparent;color:#1c2430;",
+        "html,body{margin:0;padding:0;background:#ffffff;color:#1c2430;color-scheme:light;",
         "font:15px/1.62 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;overflow-wrap:anywhere;}",
         "body{padding:4px 2px 20px;}img{max-width:100%;height:auto;}",
         "a{color:#1d6fe0;}blockquote{margin:0.6em 0;padding-left:0.9em;border-left:3px solid #d6deea;color:#526075;}",
         "pre{white-space:pre-wrap;font:inherit;}table{max-width:100%;border-collapse:collapse;}",
-        "td,th{vertical-align:top;}*{max-width:100%;}",
-        "@media(prefers-color-scheme:dark){html,body{color:#e5edf8;}blockquote{color:#a9b8ce;border-color:#34455d;}a{color:#7ec5ff;}}"
+        "td,th{vertical-align:top;}*{max-width:100%;}"
     );
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><base target=\"_blank\"><style>{style}</style></head><body>{body}</body></html>"
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light\"><meta name=\"referrer\" content=\"no-referrer\"><base target=\"_blank\"><style>{style}</style></head><body>{body}</body></html>"
     )
 }
 
@@ -593,8 +595,15 @@ impl Ui {
         }
         match api::save_general_settings(&draft).await {
             Ok(snapshot) => {
+                let remote_images_changed =
+                    self.remote_images_enabled() != snapshot.settings.load_remote_images;
                 self.settings.set(Some(snapshot));
                 self.settings_draft.set(None);
+                if remote_images_changed {
+                    if let Some(id) = self.selected_message.get().map(|detail| detail.message.id) {
+                        self.open_message_default(id);
+                    }
+                }
                 self.toast
                     .set(Some(notice.unwrap_or_else(|| "Настройки сохранены.".to_string())));
             }
@@ -834,6 +843,18 @@ impl Ui {
         spawn_local(async move { self.open_message_async(id, allow_remote_images).await });
     }
 
+    fn remote_images_enabled(self) -> bool {
+        self.settings.with(|snapshot| {
+            snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.settings.load_remote_images)
+        })
+    }
+
+    fn open_message_default(self, id: i64) {
+        self.open_message(id, self.remote_images_enabled());
+    }
+
     async fn open_message_async(self, id: i64, allow_remote_images: bool) {
         if self.detail_loading.get() {
             return;
@@ -857,7 +878,7 @@ impl Ui {
                 self.selected_message.set(Some(detail));
                 // Opening an unread letter asks the server to mark it read.
                 // Failure must not prevent reading the already loaded body.
-                if was_unread && !allow_remote_images && api::set_flags(id, Some(true), None).await.is_ok() {
+                if was_unread && api::set_flags(id, Some(true), None).await.is_ok() {
                     self.set_read_local(id, true);
                     if let Some(account_id) = self.selected_account.get() {
                         if let Ok(folders) = api::list_folders(account_id).await {
@@ -1437,7 +1458,8 @@ impl Ui {
         }
         if let Some(detail) = self.selected_message.get() {
             let id = detail.message.id;
-            match api::get_message(id, false).await {
+            let allow_remote_images = detail.allow_remote_images;
+            match api::get_message(id, allow_remote_images).await {
                 Ok(updated) => {
                     let still_selected = self
                         .selected_message
@@ -1590,7 +1612,7 @@ pub fn App() -> impl IntoView {
                     }
                 });
                 if let Some(id) = target {
-                    ui.open_message(id, false);
+                    ui.open_message_default(id);
                 }
                 event.prevent_default();
             }
@@ -1759,8 +1781,8 @@ fn Topbar(ui: Ui) -> impl IntoView {
                 </button>
                 <button
                     class="btn ghost icon-only"
-                    title="Настройки уведомлений и трея"
-                    aria-label="Настройки уведомлений и трея"
+                    title="Настройки"
+                    aria-label="Настройки"
                     on:click=move |_| ui.open_general_settings()
                 >"⚙"</button>
                 <button
@@ -1790,7 +1812,7 @@ fn Onboarding(ui: Ui) -> impl IntoView {
                 <div class="feature-grid">
                     <div class="feature"><span>"01"</span><strong>"IMAP / SMTP"</strong><small>"Любой ящик с паролем приложения: TLS или STARTTLS."</small></div>
                     <div class="feature"><span>"02"</span><strong>"Локальный кэш"</strong><small>"Письма сохраняются в SQLite на устройстве и открываются без сети."</small></div>
-                    <div class="feature"><span>"03"</span><strong>"Безопасный просмотр"</strong><small>"HTML очищается, внешние изображения загружаются только по кнопке."</small></div>
+                    <div class="feature"><span>"03"</span><strong>"Безопасный просмотр"</strong><small>"HTML очищается, внешние изображения загружаются только с вашего разрешения."</small></div>
                 </div>
                 <button class="btn primary big" on:click=move |_| ui.open_account_form(None)>
                     "＋ Добавить аккаунт"
@@ -1865,9 +1887,9 @@ fn FolderPane(ui: Ui) -> impl IntoView {
                 >"📝 Черновики"</button>
                 <button
                     class="btn subtle wide"
-                    title="Уведомления, автоопрос и работа в трее"
+                    title="Внешние изображения, уведомления, автоопрос и работа в трее"
                     on:click=move |_| ui.open_general_settings()
-                >"⚙ Настройки уведомлений и трея"</button>
+                >"⚙ Настройки"</button>
             </div>
             <div class="side-head folders-head">
                 <span class="section-label">"ПАПКИ"</span>
@@ -2045,7 +2067,7 @@ fn ListPane(ui: Ui) -> impl IntoView {
                             >
                                 <button
                                     class="mail-open"
-                                    on:click=move |_| ui.open_message(id, false)
+                                    on:click=move |_| ui.open_message_default(id)
                                 >
                                     <span class="mail-top">
                                         <span class="mail-sender">{sender}</span>
@@ -2366,13 +2388,13 @@ fn GeneralSettingsModal(ui: Ui) -> impl IntoView {
                 class="modal-card settings-card"
                 role="dialog"
                 aria-modal="true"
-                aria-label="Настройки уведомлений и трея"
+                aria-label="Настройки"
             >
                 <div class="modal-head">
                     <div>
-                        <h2>"Уведомления и работа в фоне"</h2>
+                        <h2>"Настройки"</h2>
                         <p class="modal-sub">
-                            "Автопроверка получает только новые письма из «Входящих». Уведомление не раскрывает отправителя, тему или текст письма."
+                            "Внешние изображения, уведомления, автопроверка и работа приложения в фоне."
                         </p>
                     </div>
                     <button
@@ -2384,6 +2406,30 @@ fn GeneralSettingsModal(ui: Ui) -> impl IntoView {
                     >"×"</button>
                 </div>
 
+                <div class="settings-list">
+                    <label class="settings-row">
+                        <span class="settings-copy">
+                            <strong>"Загружать внешние изображения"</strong>
+                            <small>"Автоматически разрешать HTTPS-изображения при открытии писем. HTTP-изображения остаются заблокированы. Загрузка внешних изображений сообщает отправителю, что письмо открыто."</small>
+                        </span>
+                        <input
+                            type="checkbox"
+                            class="settings-toggle"
+                            aria-label="Загружать внешние изображения"
+                            prop:checked=move || ui.settings_draft.with(|draft| {
+                                draft.as_ref().is_some_and(|draft| draft.load_remote_images)
+                            })
+                            on:change=move |event| {
+                                let checked = target_checked(&event);
+                                update_general_settings(ui, |draft| {
+                                    draft.load_remote_images = checked;
+                                });
+                            }
+                        />
+                    </label>
+                </div>
+
+                <div class="form-divider settings-section-title">"Уведомления и фон"</div>
                 <div class="settings-list">
                     <label class="settings-row">
                         <span class="settings-copy">
