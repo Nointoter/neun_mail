@@ -1,11 +1,72 @@
 # NEUN Mail — статус
 
-Обновлено: 28.12.2026 около 20:15 +05:00 (Asia/Yekaterinburg).
+Обновлено: 28.12.2026 около 21:00 +05:00 (Asia/Yekaterinburg).
+
+## Публичный релиз v0.1.2 — Windows и Android (28.12.2026)
+
+Опубликован: <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.2>.
+В релизе — Windows x64 и Android. Windows-сборка впервые включает MCP-мост;
+Android-сборка включает исправления 0.1.2 и поведение Back/safe-area из
+v0.1.1. Заметки — `docs/releases/v0.1.2.md`.
+
+| Файл | Размер, Б | SHA-256 |
+| --- | ---: | --- |
+| `NEUN-Mail_0.1.2_x64-setup.exe` | 4 309 558 | `88cd3b0a295ffab86bed5da9b1bdcfe2bacf63353078680f5e86c4631fa4a919` |
+| `NEUN-Mail_0.1.2_x64_en-US.msi` | 5 890 048 | `61cf104744a286f06a978b1366abf8ebb2fc49d07dcfaf85e853774a684be937` |
+| `NEUN-Mail_0.1.2_windows-x64-portable.zip` | 5 629 768 | `1034113ffe230afe05c98c71003f0fa83ac47a6a5873c49ecd58e478cf5b86be` |
+| `SHA256SUMS.txt` | 299 | `2941ea2b83e90921d24623aba0941257eb3ba977cd5dc78b73f273e40930e4ec` |
+| `NEUN-Mail_0.1.2_android-universal.apk` | 48 827 245 | `bd21695b4aec3507b0335b6b3e04ad7077b38ee410218585d214047e288ed899` |
+| `SHA256SUMS-android.txt` | 104 | `f31bda5a21d3db6da09593f93cc16dbdde038c866cfdd4d186a8a48bedbe73d6` |
+
+Portable ZIP содержит корневую папку `NEUN-Mail-0.1.2` (EXE + README и
+документация); `SHA256SUMS.txt` относится к трём Windows-файлам (ZIP, MSI,
+setup EXE).
+
+### Сборка и проверки
+
+- `cargo test -p neun-mail --quiet` — **42 passed**. `cargo tauri build` —
+  exit 0 (194 с): release EXE 15 448 064 Б (SHA-256
+  `a4769be11afdf861eb39033d42a7fd981aafb1c8688a1eed9c4ba493bd24876e`),
+  NSIS и MSI. `cargo tauri android build --apk --ci` — exit 0 (523 с);
+  release-сборки включают успешный `trunk build --release`.
+- **Windows-обновление.** NSIS `/S` поверх установленной 0.1.0 — exit 0.
+  Установленный `neun-mail.exe` 15 448 064 Б, SHA-256
+  `8fefde8bcef27064868640a34c98a5a1565455f10d6146668de9fecdbf7f0dca`,
+  FileVersion/ProductVersion 0.1.2. После запуска окно `NEUN Mail` отвечает;
+  SQLite `integrity_check` — `ok`; число записей `accounts`, `messages`,
+  `folders`, `settings` до и после обновления совпало. Профиль в
+  `%APPDATA%\ru.neun.mail` не удалялся; перед установкой сделана локальная
+  резервная копия в игнорируемом `target/profile-backup-before-v0.1.2`.
+- **MCP в release.** На собранном release-EXE выполнен read-only probe:
+  `--mcp` + `initialize` → serverInfo `neun-mail` 0.1.2; `tools/list` → 12
+  инструментов, из них 6 read-only. Реальная почта в этом probe не читалась
+  и не изменялась. Встроенный E2E с подтверждениями ранее выполнялся на
+  изолированной синтетической БД.
+- **Android-обновление.** AVD `neun_mail_api35` (Android 15): до установки
+  versionName 0.1.1 / versionCode 1001; `adb install -r` release APK — Success,
+  стало 0.1.2 / 1002. Приложение запускается; аккаунт и четыре синтетических
+  письма сохранились. В тёмной теме письмо читается на белом полотне; в
+  «Настройках» виден выключенный переключатель «Загружать внешние
+  изображения». Скриншоты: `reports/android-v0.1.2-update-list.png`,
+  `reports/android-v0.1.2-dark-email.png`,
+  `reports/android-v0.1.2-settings.png`. `FATAL EXCEPTION` в logcat нет.
+  Реальное устройство `fae628fb` не трогалось.
+- **APK.** `apksigner verify --verbose --print-certs` — v2 действительна,
+  один signer, сертификат `ae94e4b0…40e0a6`; `aapt2 dump badging` — package
+  `ru.neun.mail`, versionName 0.1.2, versionCode 1002, minSdk 24, targetSdk
+  37, ABI arm64-v8a/armeabi-v7a/x86/x86_64; `zipalign -c -v 4` — успех.
+- **Не проверено live:** успешная отметка прочитанного через реальный IMAP
+  (как и прежде). Исправление контраста и настройка проверены на Windows
+  debug/CDP и на Android AVD; отдельного Android live-IMAP прогона нет.
+- Ассеты `v0.1.0` и `v0.1.1`, их теги и release-метаданные не изменяются.
+  После публикации все шесть ассетов `v0.1.2` скачиваются обратно и
+  сверяются по размеру и SHA-256; результат дописывается ниже.
 
 ## Контраст письма и постоянная настройка внешних изображений (28.12.2026)
 
-Исправление в текущих исходниках (поверх `8e5d082`); **не выпускалось**:
-версия не менялась, релизы `v0.1.1` / `v0.1.0` и их ассеты не затронуты.
+Исправление вышло в `v0.1.2` (Windows и Android). Ниже — описание изменений
+и проверок этапа; тогда версия ещё не менялась, релизы `v0.1.1` / `v0.1.0`
+и их ассеты не затронуты.
 Изменены `src/app.rs`, `src/api.rs`, `src-tauri/src/models.rs` (90 вставок,
 17 удалений); этот раздел документации обновлён вместе с ними.
 
@@ -271,13 +332,13 @@ Release APK не устанавливался на устройство: на re
 debug-сборка с другим подписантом, а её удаление стёрло бы данные
 пользователя. Детали — ниже.
 
-## MCP (Windows, исходники после v0.1.0)
+## MCP (Windows, исходники после v0.1.0; включён в v0.1.2)
 
 В `main` после публикации Windows-ассетов добавлен Windows-only MCP-мост:
 `neun-mail.exe --mcp` (stdio JSON-RPC) → local named pipe уже запущенного
 приложения. **В опубликованные Windows-бинарники 0.1.0 и в Android MCP не
-входит**: для него нужна сборка из текущих исходников. Описание —
-`docs/mcp.md`.
+входит**; с `v0.1.2` он включён в Windows-сборку. Ниже — история добавления
+после `v0.1.0`. Описание — `docs/mcp.md`.
 
 - 12 инструментов: 6 только чтение (`mail_list_accounts`,
   `mail_list_folders`, `mail_list_messages`, `mail_get_message`,
@@ -783,19 +844,22 @@ MessageDialogButtons::OkCancel).show(callback)` и ждёт ответа чер�
 
 ## Control plane
 
-Проект `project:mail_client`, статус `active`. Итог и следующий шаг записаны в
-`note:mail_client_handoff_20261225` и `note:mail_client_result_20261225`.
-Журнал делегаций — `reports/delegations.log` (метки времени ранних делегаций
-приблизительные, восстановлены при checkpoint).
+Проект `project:mail_client`, статус `active`. Актуальные заметки на
+28.12.2026: `note:mail_client_handoff_20261228` и
+`note:mail_client_result_20261228`; история этапов —
+`note:mail_client_result_20261226`, `note:mail_client_result_20261227`;
+`note:mail_client_handoff_20261225` и `note:mail_client_result_20261225`
+помечены историческими; ранние — `note:mail_client_brief`,
+`note:mail_client_references`, `note:mail_client_environment`. Журнал
+делегаций — `reports/delegations.log` (метки времени ранних делегаций
+приблизительные).
 
-26.12.2026 после Android release и MCP повторно выполнен
-`python scripts/projects.py show mail_client` из `E:\neun\neun_control`:
-соединение с локальным control-plane endpoint отклонено (`WinError 10061`).
-Поэтому handoff/result-заметки в БД **в этом раунде не обновлялись**; их
-содержимое относится к предыдущему этапу. Актуальная запись — этот файл,
-`AGENTS.md`, `docs/releases/v0.1.0.md`, `docs/mcp.md`,
-`docs/android-signing.md` и git `main`. Следующий шаг при доступном control
-plane: обновить `note:mail_client_handoff_20261225` и
-`note:mail_client_result_20261225` итогом Android release + MCP и ссылкой на
-этот файл. MCP не входит в опубликованные бинарники 0.1.0; release APK не
-устанавливался на устройство (сохранены данные debug-сборки).
+26.12.2026 control-plane endpoint был недоступен (`WinError 10061`), поэтому
+итоги того этапа дописаны задним числом. 28.12.2026 WSL/Docker/SurrealDB
+подняты; endpoint `127.0.0.1:18000` отвечает, `python scripts\projects.py show
+mail_client` из `E:\neun\neun_control` читает проект. В
+`note:mail_client_result_20261228` и `note:mail_client_handoff_20261228`
+зафиксированы HEAD `99c7056`, код-фикс `f9c172e` и `main` ahead 2 до выпуска.
+После публикации `v0.1.2` и обновления Windows-установки эти две заметки
+дополняются фактом релиза и проверки; MCP на 26.12 отсутствовал в Windows
+0.1.0, но входит в Windows-сборку 0.1.2.

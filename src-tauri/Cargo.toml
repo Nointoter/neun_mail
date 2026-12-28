@@ -1,6 +1,6 @@
 [package]
 name = "neun-mail"
-version = "0.1.1"
+version = "0.1.2"
 description = "NEUN Mail — локальный IMAP/SMTP клиент для Windows и Android"
 authors = ["NEUN"]
 edition = "2021"

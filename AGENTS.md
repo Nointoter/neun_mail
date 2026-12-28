@@ -20,7 +20,7 @@ SurrealDB `neun/control`). Перед продолжением работы:
 После завершения этапа обновляй `docs/STATUS.md` и handoff-заметку в БД. Не
 оставляй важные решения и ограничения только в чате.
 
-## Текущая стадия (28.12.2026 около 20:15 +05:00)
+## Текущая стадия (28.12.2026 около 21:00 +05:00)
 
 MVP-код готов: Leptos-интерфейс (`src/app.rs`, `src/api.rs`, `styles.css`) и
 Rust-бэкенд (**26 Tauri-команд**). `cargo test -p neun-mail --quiet` —
@@ -35,7 +35,7 @@ Rust-бэкенд (**26 Tauri-команд**). `cargo test -p neun-mail --quiet`
 `docs/mcp.md` и `docs/STATUS.md`.
 
 **Контраст письма и постоянная настройка внешних изображений (28.12.2026) —
-в текущих исходниках, не выпускалось.** Причина «белого текста на белом»:
+вышло в `v0.1.2` (Windows и Android).** Причина «белого текста на белом»:
 `wrap_email_html` под `prefers-color-scheme:dark` красил текст письма в
 `#e5edf8`, а `.mail-frame` всегда белый. Теперь iframe всегда на светлом
 полотне (`#fff` / `#1c2430`, `color-scheme:light`), тема приложения на него
@@ -53,7 +53,7 @@ Rust-бэкенд (**26 Tauri-команд**). `cargo test -p neun-mail --quiet`
 `reports/settings-external-images-dark.png`, `reports/external-images-auto-dark.png`.
 
 **Публичный релиз `v0.1.1` (Android)** — <https://github.com/Nointoter/neun_mail/releases/tag/v0.1.1>
-(id `499257217`, `published_at` 2026-12-27T06:39:37Z; помечен latest).
+(id `499257217`, `published_at` 2026-12-27T06:39:37Z; на момент релиза latest).
 Аннотированный тег `v0.1.1` указывает на `c0308ec` («Release 0.1.1 for
 Android»), код исправления — `4df3400`; `main` запушен. В релизе **только
 Android**: `NEUN-Mail_0.1.1_android-universal.apk` (48 822 253 Б, SHA-256
@@ -102,23 +102,25 @@ Windows-ассеты (NSIS, MSI, portable ZIP, `SHA256SUMS.txt`) не замен
 Подробности и evidence — `docs/STATUS.md`, `reports/android-back-*.png`.
 
 **MCP не входит в опубликованные Windows-бинарники 0.1.0** (они собраны до
-MCP); на Android MCP отсутствует. MCP доступен только при сборке из текущих
-исходников. Изолированный E2E на синтетической БД (`ru.neun.mail.mcptest`,
-без сети и реальной почты) прошёл: чтение, approve save/delete draft,
-reject всех опасных запросов с проверкой неизменности SQLite, неверный/
-ротированный токен, отказ без GUI. Тестовый GUI остановлен, временные данные
-удалены. 41 unit-тест и release-сборки Windows/Android успешны.
+MCP), но **входит в Windows-сборку 0.1.2**; на Android MCP отсутствует.
+Изолированный E2E на синтетической БД (`ru.neun.mail.mcptest`, без сети и
+реальной почты) прошёл: чтение, approve save/delete draft, reject всех
+опасных запросов с проверкой неизменности SQLite, неверный/ротированный
+токен, отказ без GUI. Release-probe 0.1.2 подтвердил `initialize` и
+`tools/list` (12 инструментов, 6 read-only). Тестовый GUI остановлен,
+временные данные удалены. 42 unit-теста и release-сборки Windows/Android
+успешны.
 
 **Android release-ключ:** `releases/android-signing/neun-mail-release.p12`
 (alias `neun-mail-release`, RSA 4096), параметры —
 игнорируемый `src-tauri/gen/android/keystore.properties`. Пароль не выводить.
 **Пользователю нужно хранить `.p12` и пароль вместе в резервной копии**; без
-них нельзя обновлять уже установленный `ru.neun.mail`. Release APK 0.1.0 и
-0.1.1 проверены `apksigner`/`aapt2`/`zipalign`; 0.1.1 установлен обновлением
-на AVD Android 15, на realme release не ставился: там debug-сборка с другим
-подписантом, а её удаление стёрло бы данные пользователя. Не удалять
-приложение с устройства без явного согласия; live smoke был на debug.
-Инструкции — `docs/android-signing.md`.
+них нельзя обновлять уже установленный `ru.neun.mail`. Release APK 0.1.0,
+0.1.1 и 0.1.2 проверены `apksigner`/`aapt2`/`zipalign`; 0.1.1 и 0.1.2
+установлены обновлением на AVD Android 15, на realme release не ставился: там
+debug-сборка с другим подписантом, а её удаление стёрло бы данные
+пользователя. Не удалять приложение с устройства без явного согласия; live
+smoke был на debug. Инструкции — `docs/android-signing.md`.
 
 ## Важные технические решения
 
@@ -166,9 +168,9 @@ reject всех опасных запросов с проверкой неизм
   (`mcp_pending_approvals` / `mcp_decide_approval`); `Esc`, backdrop и
   горячие клавиши заблокированы, пока очередь не пуста. Не обходить
   подтверждение и не выполнять опасную операцию до approve. TTL: pending
-  300 с, finished 900 с; повторное решение не повторяет действие. Мост не
-  входит в опубликованные Windows-бинарники 0.1.0 и отсутствует на Android.
-  Подробности — `docs/mcp.md`.
+  300 с, finished 900 с; повторное решение не повторяет действие. Мост входит
+  в Windows-сборку 0.1.2; в опубликованных Windows-бинарниках 0.1.0 его нет,
+  на Android он отсутствует. Подробности — `docs/mcp.md`.
 - Android release подписывается в `src-tauri/gen/android/app/build.gradle.kts`
   из игнорируемого `keystore.properties`; без него release-сборка должна
   падать — debug-подпись как fallback запрещена. `.p12` и пароль не выводить
