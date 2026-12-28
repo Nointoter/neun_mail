@@ -867,9 +867,13 @@ MessageDialogButtons::OkCancel).show(callback)` и ждёт ответа чер�
 26.12.2026 control-plane endpoint был недоступен (`WinError 10061`), поэтому
 итоги того этапа дописаны задним числом. 28.12.2026 WSL/Docker/SurrealDB
 подняты; endpoint `127.0.0.1:18000` отвечает, `python scripts\projects.py show
-mail_client` из `E:\neun\neun_control` читает проект. В
+mail_client` из `E:\neun\neun_control` читает проект. После публикации
+`v0.1.2` и обновления Windows-установки
 `note:mail_client_result_20261228` и `note:mail_client_handoff_20261228`
-зафиксированы HEAD `99c7056`, код-фикс `f9c172e` и `main` ahead 2 до выпуска.
-После публикации `v0.1.2` и обновления Windows-установки эти две заметки
-дополняются фактом релиза и проверки; MCP на 26.12 отсутствовал в Windows
-0.1.0, но входит в Windows-сборку 0.1.2.
+обновлены (`updated_at` 2026-12-28T15:56:11Z): HEAD `175b7a8`, тег
+`v0.1.2`, release id `501102800`, latest, ассеты/хэши, установка поверх
+0.1.0, AVD и MCP-probe. `project:mail_client.updated_at` также обновлён.
+В исторических `note:mail_client_result_20261226` и
+`note:mail_client_result_20261227` добавлены отметки, что MCP входит в
+Windows 0.1.2, а latest — `v0.1.2`; записи 26–27.12 оставлены как история.
+MCP на 26.12 отсутствовал в Windows 0.1.0, но входит в Windows-сборку 0.1.2.
